@@ -132,6 +132,8 @@ pub struct Probe {
     servers: Vec<Found>,
     /// 提供服务器的插件需要而找不到的程序，这时各条命令都不查找。
     missing: Option<Need>,
+    /// 项目的 `lsp.select` 值无法匹配任何命令或内置服务器时的警告文本；查找已降级到默认链。
+    selection_warning: Option<String>,
 }
 
 /// 一条服务器命令的查找结果。
@@ -432,30 +434,70 @@ impl App {
             });
             let selected = selection
                 .map(|name| configured::select_command(language, &name, configured.as_deref()));
+            // 名称未知时降级到用户的默认命令，不阻断 LSP；降级的警告由 lsp_probed 在状态栏显示。
+            let selection_warning = selected.as_ref().and_then(|s| {
+                if let configured::ProjectSelection::Unknown(msg) = s {
+                    Some(msg.clone())
+                } else {
+                    None
+                }
+            });
             let commands: Vec<_> = match (&selected, &configured) {
-                (Some(command), _) => vec![command.as_ref().ok()],
-                (None, Some(list)) => list.iter().map(Some).collect(),
-                (None, None) => vec![None],
+                (Some(configured::ProjectSelection::Named(cmd)), _) => vec![Some(cmd)],
+                (Some(configured::ProjectSelection::Environment), _) => vec![None],
+                (Some(configured::ProjectSelection::Unknown(_)), Some(list)) => {
+                    list.iter().map(Some).collect()
+                }
+                _ => match &configured {
+                    Some(list) => list.iter().map(Some).collect(),
+                    None => vec![None],
+                },
             };
+            // environment 哨兵：在项目目录中查找内置服务器，标记 project = true。
+            let environment_found = matches!(
+                selected.as_ref(),
+                Some(configured::ProjectSelection::Environment)
+            )
+            .then(|| {
+                root.as_deref()
+                    .and_then(|root| shell.lsp_environment_program(language, root))
+            })
+            .flatten();
             let mut servers: Vec<Found> = (commands.into_iter())
                 .map(|entry| {
                     let command = entry.map(|e| e.line.as_str());
-                    let root = match (&selected, &missing) {
-                        (Some(Err(error)), _) => Err(error.clone()),
-                        (_, Some(need)) => Err(missing_text(need)),
-                        _ => root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned()),
+                    let root = match &missing {
+                        Some(need) => Err(missing_text(need)),
+                        None => root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned()),
                     };
-                    let mut project = selected.is_some();
+                    // 名称未知的降级查找与用户自己的命令一样对待，不要求项目审批。
+                    let mut project = matches!(
+                        selected.as_ref(),
+                        Some(configured::ProjectSelection::Named(_))
+                            | Some(configured::ProjectSelection::Environment)
+                    );
                     let mut vue = false;
                     let mut install = None;
                     let server = root.and_then(|root| {
-                        let resolved = match command {
-                            Some(command) if plugin => {
-                                shell.lsp_plugin_program(language, &root, command, bins.as_deref())
+                        // environment 哨兵：直接使用项目目录内找到的程序和参数，跳过 PATH 查找。
+                        let resolved = if let (
+                            Some(configured::ProjectSelection::Environment),
+                            Some((env_program, env_args)),
+                        ) = (selected.as_ref(), environment_found.as_ref())
+                        {
+                            Ok((env_program.clone(), env_args.clone(), true))
+                        } else {
+                            match command {
+                                Some(command) if plugin => shell.lsp_plugin_program(
+                                    language,
+                                    &root,
+                                    command,
+                                    bins.as_deref(),
+                                ),
+                                _ => shell
+                                    .lsp_program(language, &root, command, &failed)
+                                    .map(|(program, args)| (program, args, false)),
                             }
-                            _ => shell
-                                .lsp_program(language, &root, command, &failed)
-                                .map(|(program, args)| (program, args, false)),
                         };
                         let (program, args, from_project) = resolved
                             .inspect_err(|error| {
@@ -527,6 +569,7 @@ impl App {
                 navigated: false,
                 servers,
                 missing,
+                selection_warning,
             }
         };
         if let Some(proxy) = self.link.proxy.clone() {
@@ -580,6 +623,7 @@ impl App {
         }
         let epoch = probe.epoch;
         let (start, missing) = (probe.start, probe.missing.clone());
+        let selection_warning = probe.selection_warning.clone();
         if let Some(Some(wake)) = fell_back {
             self.lsp_failure(wake, probe.keys().next());
         }
@@ -588,21 +632,28 @@ impl App {
             && missing.is_none()
             && !self.excluded_lsp_path(&probe.path)
         {
-            // 可以安装的服务器由安装提示说明。
-            probe
-                .servers
-                .iter()
-                .filter_map(|found| {
-                    let error = found.server.as_ref().err()?;
-                    (found.install.is_none()
-                        && !self.lsp.probes.values().any(|p| {
-                            p.servers
-                                .iter()
-                                .any(|f| f.server.as_ref().err() == Some(error))
-                        }))
-                    .then(|| error.clone())
+            // 选择降级的警告排在首位，只提示一次；可以安装的服务器由安装提示说明。
+            let mut ws: Vec<String> = selection_warning
+                .into_iter()
+                .filter(|msg| {
+                    !self
+                        .lsp
+                        .probes
+                        .values()
+                        .any(|p| p.selection_warning.as_ref() == Some(msg))
                 })
-                .collect::<Vec<_>>()
+                .collect();
+            ws.extend(probe.servers.iter().filter_map(|found| {
+                let error = found.server.as_ref().err()?;
+                (found.install.is_none()
+                    && !self.lsp.probes.values().any(|p| {
+                        p.servers
+                            .iter()
+                            .any(|f| f.server.as_ref().err() == Some(error))
+                    }))
+                .then(|| error.clone())
+            }));
+            ws
         } else {
             Vec::new()
         };

@@ -306,6 +306,28 @@ impl Shell {
         })
     }
 
+    /// 在项目目录 `root` 中按默认的本地 bin 目录（`.venv/bin`、`node_modules/.bin` 等）查找
+    /// `language` 的内置服务器，返回程序路径和参数。找到的程序来自项目，标记为 `project = true`。
+    ///
+    /// 仅支持本机路径（非远端、非 WSL），远端路径直接返回 `None`。
+    pub fn lsp_environment_program(
+        &self,
+        language: &str,
+        root: &Path,
+    ) -> Option<(PathBuf, Vec<String>)> {
+        // 只在本机查找；远端项目的环境隔离策略不同，暂不支持。
+        if winc_backend::is_remote(root) {
+            return None;
+        }
+        for server in winc_lsp::auto_servers(language) {
+            if let Some(program) = crate::tools::format::find_in_project(server.name, root) {
+                let args = server.args.iter().map(|&a| a.to_owned()).collect();
+                return Some((program, args));
+            }
+        }
+        None
+    }
+
     /// 同一工具目录的 rustup 可为未安装组件的代理提供安装入口。查询失败时保留原有版本错误。
     fn rustup_missing_analyzer(&self, program: &Path) -> bool {
         let Some(rustup) = self

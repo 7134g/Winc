@@ -558,12 +558,30 @@ impl App {
     }
 }
 
-/// 项目只能从该语言已有的命令中选择。未配置命令时，从内置服务器表取程序和参数。
+/// 项目的 `lsp.select` 选择解析结果。
+pub(super) enum ProjectSelection {
+    /// 找到了指定名称的命令，直接使用。
+    Named(winc_config::LspCommand),
+    /// 值为 [`winc_config::ENVIRONMENT_SELECT`]：在项目目录中查找内置服务器。
+    Environment,
+    /// 名称无法匹配任何命令或内置服务器，降级并附带警告文本。
+    Unknown(String),
+}
+
+/// 解析 `lsp.select` 的值：
+///
+/// - `"environment"` 返回 [`ProjectSelection::Environment`]。
+/// - 其他值在用户已配置的命令中按程序名匹配，未配置命令时在内置服务器表中查找；找到返回
+///   [`ProjectSelection::Named`]，找不到返回 [`ProjectSelection::Unknown`] 并附带警告文本，
+///   此时调用方应降级到默认查找链（不阻断 LSP 功能）。
 pub(super) fn select_command(
     language: &str,
     name: &str,
     configured: Option<&[winc_config::LspCommand]>,
-) -> Result<winc_config::LspCommand, String> {
+) -> ProjectSelection {
+    if name == winc_config::ENVIRONMENT_SELECT {
+        return ProjectSelection::Environment;
+    }
     let command = if let Some(commands) = configured {
         commands
             .iter()
@@ -579,13 +597,14 @@ pub(super) fn select_command(
             .find(|server| server.name == name)
             .map(|server| server.command_line().into())
     };
-    command.ok_or_else(|| {
-        t!(
+    match command {
+        Some(cmd) => ProjectSelection::Named(cmd),
+        None => ProjectSelection::Unknown(t!(
             "lsp-project-selection-unknown",
             server = name,
             language = language
-        )
-    })
+        )),
+    }
 }
 
 /// 返回程序 `program` 在 `lsp.servers` 中的名字：文件名去掉 Windows 的可执行扩展名，例如
@@ -790,8 +809,14 @@ mod tests {
         let servers = &user.lsp_servers;
         let mut old = key("/bin/ruff", None);
         let commands = Some(user.lsp_commands["python"].as_slice());
-        assert!(select_command("python", "other", commands).is_err());
-        let selected = select_command("python", &project.lsp_select["python"], commands).unwrap();
+        assert!(matches!(
+            select_command("python", "other", commands),
+            ProjectSelection::Unknown(_)
+        ));
+        let selected = match select_command("python", &project.lsp_select["python"], commands) {
+            ProjectSelection::Named(cmd) => cmd,
+            _ => panic!("期望 Named"),
+        };
         assert_eq!(selected, user.lsp_commands["python"][1]);
         old.overrides = selected.env;
         let old = old.configured(servers, None);

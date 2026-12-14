@@ -17,7 +17,7 @@ lsp-elsewhere-short = { $server } · Another window
 
 lsp-searching = Finding a language server…
 lsp-missing = Language server not found
-lsp-project-selection-unknown = The project selected “{ $server }” in lsp.select, but it isn’t an available server for { $language }
+lsp-project-selection-unknown = The project selected “{ $server }” in lsp.select, but it isn’t an available server for { $language }; using the default server instead
 lsp-large-file = Language servers don’t support large files
 lsp-unavailable = Language servers can’t be used with this document
 lsp-ready = { $server } · { $errors ->

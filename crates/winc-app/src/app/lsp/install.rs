@@ -477,6 +477,7 @@ fn an_install_notice_does_not_follow_a_renamed_document() {
             start: false,
             navigated: false,
             missing: None,
+            selection_warning: None,
             servers: vec![Found {
                 server: Err("fixture".into()),
                 vue: false,

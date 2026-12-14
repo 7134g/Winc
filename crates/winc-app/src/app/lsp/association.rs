@@ -494,6 +494,7 @@ mod tests {
             epoch: 0,
             start: false,
             navigated: false,
+            selection_warning: None,
             servers: vec![Found {
                 server: Ok(server(root)),
                 project: false,

@@ -50,7 +50,9 @@ pub(super) const PROJECT_LSP: &[Field] = &[
                     continue;
                 };
                 let key = format!("{name}.{language}");
-                if let Some(server) = read_string(value, &key, problems) {
+                if let Some(server) = read_string(value, &key, problems)
+                    && !server.trim().is_empty()
+                {
                     config.lsp_select.insert(id, server.trim().to_owned());
                 }
             }

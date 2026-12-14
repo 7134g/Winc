@@ -21,8 +21,8 @@ pub use install::{
 };
 pub use place::ToolPlace;
 pub use required::ProgramDirs;
-pub(crate) use tools::find_in_bins;
 pub use tools::{Auto, PRESETS, Preset, Survey, presets, presets_for};
+pub(crate) use tools::{find_in_bins, find_in_project};
 
 /// 把可以任选其一的工具名写成一句话中的并列项：最后两个之间写「或」，其余用顿号（英文逗号）。
 pub fn tool_list(names: &[&str]) -> String {

@@ -17,7 +17,7 @@ lsp-elsewhere-short = { $server } · 另一个窗口
 
 lsp-searching = 正在查找语言服务器…
 lsp-missing = 未找到语言服务器
-lsp-project-selection-unknown = 项目在 lsp.select 中选择了「{ $server }」，但 { $language } 的可选服务器中没有它
+lsp-project-selection-unknown = 项目在 lsp.select 中选择了「{ $server }」，但 { $language } 的可选服务器中没有它，已改用默认服务器
 lsp-large-file = 语言服务器不支持大文件
 lsp-unavailable = 此文档无法使用语言服务器
 lsp-ready = { $server } · { $errors } 个错误、{ $warnings } 个警告

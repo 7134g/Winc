@@ -40,6 +40,8 @@ pub use transfer::{Imported, export_config, import_config};
 /// [`Config::format_commands`]、[`Config::fix_commands`] 中表示这种语言不用工具的值，配置文件中
 /// 写作 `false`。
 pub const NO_TOOL: &str = "";
+/// `lsp.select` 中表示使用项目目录中找到的服务器的值。
+pub const ENVIRONMENT_SELECT: &str = "environment";
 
 /// 用户配置。
 ///
