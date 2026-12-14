@@ -860,6 +860,35 @@ mod tests {
     }
 
     #[test]
+    fn select_command_returns_environment_for_sentinel_value() {
+        assert!(matches!(
+            select_command("python", winc_config::ENVIRONMENT_SELECT, None),
+            ProjectSelection::Environment
+        ));
+        assert!(matches!(
+            select_command("python", winc_config::ENVIRONMENT_SELECT, Some(&[])),
+            ProjectSelection::Environment
+        ));
+    }
+
+    #[test]
+    fn select_command_falls_back_with_unknown_name() {
+        // 未配置命令时，内置服务器表中不存在的名称返回 Unknown。
+        assert!(matches!(
+            select_command("python", "nonexistent-lsp", None),
+            ProjectSelection::Unknown(_)
+        ));
+        // 已配置命令时，名称不在列表中也返回 Unknown。
+        use winc_config::Config;
+        let user = Config::parse(r#"{"lsp":{"commands":{"python":"pylsp"}}}"#).0;
+        let commands = Some(user.lsp_commands["python"].as_slice());
+        assert!(matches!(
+            select_command("python", "pyright-langserver", commands),
+            ProjectSelection::Unknown(_)
+        ));
+    }
+
+    #[test]
     fn user_options_are_merged_with_the_vue_plugin() {
         let own = r#"{"plugins":[{"name":"vue"}],"hostInfo":"winc"}"#;
         let mut key = key("/bin/typescript-language-server", Some(own));

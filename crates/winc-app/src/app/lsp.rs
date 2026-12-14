@@ -471,11 +471,14 @@ impl App {
                         None => root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned()),
                     };
                     // 名称未知的降级查找与用户自己的命令一样对待，不要求项目审批。
-                    let mut project = matches!(
-                        selected.as_ref(),
-                        Some(configured::ProjectSelection::Named(_))
-                            | Some(configured::ProjectSelection::Environment)
-                    );
+                    // environment 哨兵找不到程序时也回落到 PATH 查找，不要求审批。
+                    let mut project = match selected.as_ref() {
+                        Some(configured::ProjectSelection::Named(_)) => true,
+                        Some(configured::ProjectSelection::Environment) => {
+                            environment_found.is_some()
+                        }
+                        _ => false,
+                    };
                     let mut vue = false;
                     let mut install = None;
                     let server = root.and_then(|root| {
