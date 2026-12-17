@@ -21,6 +21,8 @@ pub struct ThemeEntry {
     display_name: Option<String>,
     /// 推算配色所用的基本颜色，以此主题为起点新建主题时写进文件。
     tokens: Tokens,
+    /// 语法色的额外覆盖值，以此主题为起点新建主题时写进文件。
+    extra: SyntaxExtra,
     /// 推算后做调整的内置主题 id：内置主题是自身，用户主题是其 `base`。
     base: &'static str,
     /// 用户主题的文件；内置主题为 `None`。
@@ -63,6 +65,7 @@ impl ThemeEntry {
             palette: Arc::new(theme.palette),
             display_name: Some(theme.name),
             tokens: theme.tokens,
+            extra: theme.extra,
             base: theme.base,
             path: None,
         };
@@ -76,7 +79,7 @@ impl ThemeEntry {
 
     /// 返回以此主题为起点、显示名为 `name` 的新主题文件的内容。
     pub fn template(&self, name: &str) -> String {
-        super::custom::theme_file(name, self.base, &self.tokens)
+        super::custom::theme_file(name, self.base, &self.tokens, self.extra)
     }
 
     /// 返回设置里显示的主题名。
@@ -149,9 +152,9 @@ impl BuiltIn {
             .unwrap_or_else(|| Self::default_for(dark))
     }
 
-    /// 从给定的基本颜色生成配色，再应用此主题的调整。
-    pub(super) fn build(&self, tokens: Tokens) -> Palette {
-        let palette = Palette::build(tokens);
+    /// 按给定的基本颜色和额外语法色覆盖生成配色，再应用此主题的调整。
+    pub(super) fn build_with(&self, tokens: Tokens, extra: SyntaxExtra) -> Palette {
+        let palette = Palette::build_with(tokens, extra);
         match self.adjust {
             Some(adjust) => adjust(palette),
             None => palette,
@@ -237,6 +240,7 @@ impl Themes {
                 palette: Arc::new(theme.palette.clone()),
                 display_name: None,
                 tokens: theme.tokens,
+                extra: SyntaxExtra::NONE,
                 base: theme.id,
                 path: None,
             });
@@ -330,6 +334,7 @@ impl Themes {
                 palette: Arc::new(theme.palette),
                 display_name: Some(theme.name),
                 tokens: theme.tokens,
+                extra: theme.extra,
                 base: theme.base,
                 path: Some(path),
             });

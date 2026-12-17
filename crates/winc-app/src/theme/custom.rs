@@ -4,7 +4,7 @@ use winc_config::Json;
 use winc_i18n::t;
 
 use super::list::BuiltIn;
-use super::{Color, Palette, Tokens};
+use super::{Color, EXTRA_SYNTAX, Palette, SyntaxExtra, Tokens};
 
 /// 用户主题的标识、显示名、外观及配色。
 #[derive(Debug)]
@@ -19,6 +19,8 @@ pub(super) struct UserTheme {
     pub(super) base: &'static str,
     /// 合并了文件中颜色之后的基本颜色。
     pub(super) tokens: Tokens,
+    /// 语法色的额外覆盖值。
+    pub(super) extra: SyntaxExtra,
     /// 构建完成的配色。
     pub(super) palette: Palette,
 }
@@ -119,18 +121,19 @@ pub(super) fn parse_theme(id: &str, text: &str) -> Result<(UserTheme, Vec<String
     let dark = dark.unwrap_or_else(|| base.is_some_and(|base| base.tokens.dark));
     let base = base.unwrap_or_else(|| BuiltIn::default_for(dark));
     let mut tokens = base.tokens;
+    let mut extra = SyntaxExtra::NONE;
     tokens.dark = dark;
     if let Some(tinted_tab) = tinted_tab {
         tokens.tinted_tab = tinted_tab;
     }
     if let Some(colors) = fields.get("colors") {
-        apply_colors(&mut tokens, colors, &mut problems);
+        apply_colors(&mut tokens, &mut extra, colors, &mut problems);
     }
 
     let palette = if dark == base.tokens.dark {
-        base.build(tokens)
+        base.build_with(tokens, extra)
     } else {
-        Palette::build(tokens)
+        Palette::build_with(tokens, extra)
     };
     Ok((
         UserTheme {
@@ -139,13 +142,19 @@ pub(super) fn parse_theme(id: &str, text: &str) -> Result<(UserTheme, Vec<String
             dark,
             base: base.id,
             tokens,
+            extra,
             palette,
         },
         problems,
     ))
 }
 
-fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
+fn apply_colors(
+    tokens: &mut Tokens,
+    extra: &mut SyntaxExtra,
+    value: &Json,
+    problems: &mut Vec<String>,
+) {
     let Some(fields) = value.as_object() else {
         problems.push(t!("config-not-object", name = "colors"));
         return;
@@ -155,7 +164,7 @@ fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
         match key.as_str() {
             "gutter" => apply_group(&mut tokens.gutter, GUTTER_KEYS, value, &path, problems),
             "git" => apply_group(&mut tokens.git, GIT_KEYS, value, &path, problems),
-            "syntax" => apply_group(&mut tokens.syntax, SYNTAX_KEYS, value, &path, problems),
+            "syntax" => apply_syntax(&mut tokens.syntax, extra, value, &path, problems),
             "ansi" => apply_group(&mut tokens.ansi, ANSI_KEYS, value, &path, problems),
             key => match color_mut(tokens, key) {
                 Some(target) => apply_color(target, value, &path, problems),
@@ -183,10 +192,11 @@ fn color_mut<'a>(tokens: &'a mut Tokens, key: &str) -> Option<&'a mut Color> {
     })
 }
 
-/// 返回新建主题文件的内容：写出 `tokens` 的全部颜色，用户改哪种就改哪一行。
+/// 返回新建主题文件的内容：写出 `tokens` 和 `extra` 的全部颜色，用户改哪种就改哪一行。
 ///
 /// `base` 是推算后做调整的内置主题；颜色都已写出，`base` 只保留该主题对配色的调整。
-pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens) -> String {
+/// `extra` 是额外语法色的覆盖值，未覆盖的键写出回退后的颜色。
+pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens, extra: SyntaxExtra) -> String {
     let mut tokens = *tokens;
     let hex = |color: Color| {
         let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -194,7 +204,9 @@ pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens) -> String {
         format!("\"#{r:02X}{g:02X}{b:02X}\"")
     };
     let group = |keys: &[&str], colors: &[Color]| {
-        let lines: Vec<String> = (keys.iter().zip(colors))
+        let lines: Vec<String> = keys
+            .iter()
+            .zip(colors)
             .map(|(key, &color)| format!("      \"{key}\": {}", hex(color)))
             .collect();
         format!("{{\n{}\n    }}", lines.join(",\n"))
@@ -206,15 +218,28 @@ pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens) -> String {
             format!("    \"{key}\": {}", hex(color))
         })
         .collect();
-    let groups: [(&str, &[&str], &[Color]); 4] = [
-        ("gutter", &GUTTER_KEYS, &tokens.gutter),
-        ("git", &GIT_KEYS, &tokens.git),
-        ("syntax", &SYNTAX_KEYS, &tokens.syntax),
-        ("ansi", &ANSI_KEYS, &tokens.ansi),
-    ];
-    for (key, keys, values) in groups {
+    for (key, keys, values) in [
+        ("gutter", &GUTTER_KEYS[..], &tokens.gutter[..]),
+        ("git", &GIT_KEYS[..], &tokens.git[..]),
+    ] {
         colors.push(format!("    \"{key}\": {}", group(keys, values)));
     }
+    let syntax_keys: Vec<&str> = SYNTAX_KEYS
+        .iter()
+        .copied()
+        .chain(EXTRA_SYNTAX.iter().map(|entry| entry.key))
+        .collect();
+    let syntax_colors: Vec<Color> = tokens
+        .syntax
+        .iter()
+        .copied()
+        .chain(extra.resolve(&tokens.syntax))
+        .collect();
+    colors.push(format!(
+        "    \"syntax\": {}",
+        group(&syntax_keys, &syntax_colors)
+    ));
+    colors.push(format!("    \"ansi\": {}", group(&ANSI_KEYS, &tokens.ansi)));
     let lines = [
         "{".to_owned(),
         format!("  // {}", t!("settings-theme-file-hint")),
@@ -226,6 +251,43 @@ pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens) -> String {
         "}\n".to_owned(),
     ];
     lines.join("\n")
+}
+
+fn apply_syntax(
+    syntax: &mut [Color; 10],
+    extra: &mut SyntaxExtra,
+    value: &Json,
+    path: &str,
+    problems: &mut Vec<String>,
+) {
+    let Some(fields) = value.as_object() else {
+        problems.push(t!("config-not-object", name = path));
+        return;
+    };
+    for (key, value) in fields {
+        let path = format!("{path}.{key}");
+        if let Some(index) = SYNTAX_KEYS.iter().position(|&name| name == key) {
+            apply_color(&mut syntax[index], value, &path, problems);
+        } else if let Some(index) = EXTRA_SYNTAX.iter().position(|entry| entry.key == key) {
+            let target = extra.slot_mut(index).expect("键与颜色一一对应");
+            apply_optional_color(target, value, &path, problems);
+        } else {
+            problems.push(t!("config-unknown-key", key = path));
+        }
+    }
+}
+
+fn apply_optional_color(
+    target: &mut Option<Color>,
+    value: &Json,
+    path: &str,
+    problems: &mut Vec<String>,
+) {
+    if let Some(color) = value.as_str().and_then(parse_color) {
+        *target = Some(color);
+    } else {
+        problems.push(t!("config-custom-theme-invalid-color", name = path));
+    }
 }
 
 fn apply_group<const N: usize>(
@@ -290,6 +352,17 @@ mod tests {
         let themes = crate::theme::Themes::built_in();
         for entry in themes.list(false).iter().chain(themes.list(true)) {
             let text = entry.template("名称 \"引号\"");
+            for key in SYNTAX_KEYS
+                .iter()
+                .copied()
+                .chain(EXTRA_SYNTAX.iter().map(|entry| entry.key))
+            {
+                assert!(
+                    text.contains(&format!("\"{key}\": ")),
+                    "{}: {key}",
+                    entry.id
+                );
+            }
             let (theme, problems) = parse_theme("copy", &text).unwrap();
             assert!(problems.is_empty(), "{}: {problems:?}", entry.id);
             assert_eq!(theme.name, "名称 \"引号\"");
@@ -337,10 +410,13 @@ mod tests {
         let base = BuiltIn::by_id("winc-night").unwrap();
         assert_eq!(
             theme.palette,
-            base.build(Tokens {
-                accent: Color::hex(0xAABBCC),
-                ..base.tokens
-            })
+            base.build_with(
+                Tokens {
+                    accent: Color::hex(0xAABBCC),
+                    ..base.tokens
+                },
+                SyntaxExtra::NONE,
+            )
         );
     }
 
@@ -376,11 +452,14 @@ mod tests {
         let base = BuiltIn::by_id("winc-day").unwrap();
         assert_eq!(
             theme.palette,
-            base.build(Tokens {
-                tinted_tab: true,
-                accent: Color::hex(0x123456),
-                ..base.tokens
-            })
+            base.build_with(
+                Tokens {
+                    tinted_tab: true,
+                    accent: Color::hex(0x123456),
+                    ..base.tokens
+                },
+                SyntaxExtra::NONE,
+            )
         );
     }
 
@@ -400,5 +479,39 @@ mod tests {
             parse_color("#12345680"),
             Some(Color::hex(0x123456).alpha(0x80 as f32 / 255.0))
         );
+    }
+
+    #[test]
+    fn extra_syntax_colors_override_independently_and_fall_back_to_base() {
+        let text = r##"{
+            "colors": {
+                "syntax": {
+                    "package": "#112233",
+                    "variable": "#223344",
+                    "global": "#334455",
+                    "constant": "#445566",
+                    "parameter": "#556677",
+                    "enum": "#667788",
+                    "operator": "#778899",
+                    "receiver": "#8899AA",
+                    "temporary": "#99AABB"
+                }
+            }
+        }"##;
+        let (theme, problems) = parse_theme("extra", text).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.palette.syntax_package, Color::hex(0x112233));
+        assert_eq!(theme.palette.syntax_variable, Color::hex(0x223344));
+        assert_eq!(theme.palette.syntax_global, Color::hex(0x334455));
+        assert_eq!(theme.palette.syntax_constant, Color::hex(0x445566));
+        assert_eq!(theme.palette.syntax_parameter, Color::hex(0x556677));
+        assert_eq!(theme.palette.syntax_enum, Color::hex(0x667788));
+        assert_eq!(theme.palette.syntax_operator, Color::hex(0x778899));
+        assert_eq!(theme.palette.syntax_receiver, Color::hex(0x8899AA));
+        assert_eq!(theme.palette.syntax_temporary, Color::hex(0x99AABB));
+        let base = BuiltIn::by_id("winc-day").unwrap();
+        assert_eq!(theme.palette.syntax_keyword, base.palette.syntax_keyword);
+        assert_eq!(theme.palette.syntax_property, base.palette.syntax_property);
+        assert_eq!(theme.palette.syntax_text, base.palette.syntax_text);
     }
 }

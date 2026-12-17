@@ -7,6 +7,7 @@ use limn::TokenKind as L;
 
 use crate::{Language, TokenKind, limn_cache::clip_to_chars};
 
+mod go;
 mod jsx;
 mod makefile;
 pub(crate) mod markup;
@@ -117,7 +118,13 @@ fn convert(
     let verilog = language.id == "verilog";
     let types = language.capitalized_types || markup;
     if regex_flags.is_empty() && !(verilog || types) {
+        let mut go_state = (language.id == "go").then(go::State::default);
         scan(first, &mut |span, raw| {
+            if let Some(state) = &mut go_state
+                && let Some(result) = go::package(source, span.clone(), raw, state, &mut *emit)
+            {
+                return result;
+            }
             let kind = match raw {
                 L::String | L::Variable
                     if language.id == "sql" && source[span.clone()].starts_with(['"', '`']) =>
@@ -239,6 +246,11 @@ fn convert(
     });
 }
 
+/// 标识符中可以出现的字节：ASCII 字母数字、`_`、`$`、`@` 以及非 ASCII 字节。
+fn is_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$' | b'@') || !byte.is_ascii()
+}
+
 /// 在普通范围中按字节找出完整的标识符，保留两端的普通文字。
 fn capitalized(
     source: &str,
@@ -246,8 +258,6 @@ fn capitalized(
     tint: Option<TokenKind>,
     emit: &mut impl FnMut(Range<usize>, Option<TokenKind>, u8) -> bool,
 ) -> bool {
-    let is_word =
-        |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | b'@') || !b.is_ascii();
     let bytes = source.as_bytes();
     let mut plain = span.start;
     let mut i = plain;
@@ -336,18 +346,21 @@ fn variable(language: &Language, source: &str, span: &Range<usize>) -> Option<To
 }
 
 fn language_color(language: &Language, token: &str, kind: L) -> Option<TokenKind> {
-    match (language.id, kind, token) {
-        ("objective-c" | "objective-cpp", L::Keyword, token) if token.starts_with('@') => {
-            Some(TokenKind::Decorator)
-        }
-        ("objective-c" | "objective-cpp", L::Type, "size_t") => Some(TokenKind::Builtin),
+    match language.id {
+        "go" => go::language_color(token, kind),
+        "objective-c" | "objective-cpp" => match (kind, token) {
+            (L::Keyword, token) if token.starts_with('@') => Some(TokenKind::Decorator),
+            (L::Type, "size_t") => Some(TokenKind::Builtin),
+            _ => color(kind),
+        },
         _ => color(kind),
     }
 }
 
 pub(crate) fn color(kind: L) -> Option<TokenKind> {
     Some(match kind {
-        L::Plain | L::Operator | L::Punctuation => return None,
+        L::Plain | L::Punctuation => return None,
+        L::Operator => TokenKind::Operator,
         L::Keyword => TokenKind::Keyword,
         L::Type => TokenKind::Type,
         L::Constant => TokenKind::Builtin,

@@ -641,14 +641,30 @@ fn launch_of(servers: &Servers, key: &ServerKey) -> (Option<String>, Vec<(String
     (options, env.into_iter().collect())
 }
 
+/// 内置服务器需要默认开启的选项，用户和项目设置可以覆盖。
+fn default_settings(server: &str) -> Option<Json> {
+    match server {
+        // gopls 默认不发送语义标记，主题的包名、参数、局部变量等颜色依赖它。
+        "gopls" => Some(Json::object([(
+            "gopls",
+            Json::object([("semanticTokens", Json::Bool(true))]),
+        )])),
+        _ => None,
+    }
+}
+
 /// 返回设置 `servers` 中给服务器 `key` 的 `settings`（JSON 原文）。
 pub(super) fn settings_of(servers: &Servers, key: &ServerKey) -> Option<String> {
-    combined(
-        servers
-            .get(&server_name(&key.program))
-            .and_then(|s| s.settings.as_ref()),
-        key.project.as_ref().and_then(|p| p.settings.as_ref()),
-    )
+    let name = server_name(&key.program);
+    let user = servers.get(&name).and_then(|s| s.settings.as_ref());
+    let project = key.project.as_ref().and_then(|p| p.settings.as_ref());
+    let Some(mut value) = default_settings(&name) else {
+        return combined(user, project);
+    };
+    for source in [user, project].into_iter().flatten() {
+        merge(&mut value, source);
+    }
+    Some(value.compact())
 }
 
 impl ServerKey {
@@ -776,6 +792,32 @@ mod tests {
         assert!(key("/bin/gopls", None).launches_with(&servers));
         servers.get_mut("clangd").unwrap().env.clear();
         assert!(!configured.launches_with(&servers));
+    }
+
+    #[test]
+    fn gopls_enables_semantic_tokens_by_default_and_user_settings_win() {
+        let mut servers = Servers::new();
+        let gopls = key("/bin/gopls", None);
+        assert_eq!(
+            settings_of(&servers, &gopls).as_deref(),
+            Some(r#"{"gopls":{"semanticTokens":true}}"#)
+        );
+        servers.insert(
+            "gopls".into(),
+            LspServer {
+                settings: Some(
+                    Json::parse(
+                        r#"{"gopls":{"semanticTokens":false,"hoverKind":"NoDocumentation"}}"#,
+                    )
+                    .unwrap(),
+                ),
+                ..LspServer::default()
+            },
+        );
+        assert_eq!(
+            settings_of(&servers, &gopls).as_deref(),
+            Some(r#"{"gopls":{"hoverKind":"NoDocumentation","semanticTokens":false}}"#)
+        );
     }
 
     #[test]

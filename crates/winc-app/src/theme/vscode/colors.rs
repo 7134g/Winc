@@ -1,5 +1,6 @@
 //! VS Code 工作台颜色键与 `TextMate` 作用域到 Winc 主题颜色的对照表。
 
+use super::super::EXTRA_SYNTAX;
 use super::{Color, Tokens};
 
 /// 编辑区背景的键。其余颜色带透明度时叠在这一背景上。
@@ -49,6 +50,11 @@ impl Slot {
         }
     }
 }
+
+/// `Tokens::syntax` 的基础语法色数量。
+pub(super) const BASE_SLOTS: usize = 10;
+/// 作用域表的总槽位数。
+pub(super) const SYNTAX_SLOTS: usize = BASE_SLOTS + EXTRA_SYNTAX.len();
 
 /// 每种 Winc 颜色依次查找的工作台颜色键，取第一个有值的键。
 ///
@@ -173,11 +179,12 @@ pub(super) const WORKBENCH: &[(Slot, &[&str])] = &[
     (Slot::Syntax(0), &["editor.foreground"]),
 ];
 
-/// 每个语法色依次尝试的代表作用域，即语法文件通常为这类记号给出的作用域。
+/// 基础语法色依次尝试的代表作用域，即语法文件通常为这类记号给出的作用域。
 ///
+/// 下标对应 `Tokens::syntax`；额外语法色的作用域在各语言的 [`EXTRA_SYNTAX`] 定义中。
 /// 第一个有规则匹配的代表作用域决定颜色。匹配的规则中选择器最具体（段数最多）的一条生效，
 /// 同样具体时后出现的规则生效，与 VS Code 为记号选色的方式相同。
-pub(super) const SCOPES: [(usize, &[&str]); 9] = [
+pub(super) const BASE_SCOPES: [(usize, &[&str]); 9] = [
     (1, &["keyword.control", "storage.type", "storage.modifier"]),
     (
         2,

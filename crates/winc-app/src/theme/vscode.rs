@@ -12,7 +12,7 @@ use winc_config::Json;
 use winc_i18n::t;
 
 use super::list::BuiltIn;
-use super::{Color, Palette, Tokens, custom, luminance, mix};
+use super::{Color, EXTRA_SYNTAX, Palette, SyntaxExtra, Tokens, custom, luminance, mix};
 
 #[derive(Debug)]
 pub(crate) struct Import {
@@ -20,12 +20,13 @@ pub(crate) struct Import {
     pub(crate) palette: Palette,
     pub(crate) skipped: usize,
     tokens: Tokens,
+    extra: SyntaxExtra,
     base: &'static str,
 }
 
 impl Import {
     pub(crate) fn file(&self, name: &str) -> String {
-        custom::theme_file(name, self.base, &self.tokens)
+        custom::theme_file(name, self.base, &self.tokens, self.extra)
     }
 }
 
@@ -200,14 +201,15 @@ fn over(color: Color, background: Color) -> Color {
     Color::hex(u32::from_be_bytes([0, byte(c.r), byte(c.g), byte(c.b)]))
 }
 
-/// 按作用域规则得出的语法色，下标同 `Tokens::syntax`。
+/// 按作用域规则得出的语法色，下标同 `Tokens::syntax`，其后是额外语法色。
 ///
 /// 没有作用域的规则给出普通文字的颜色。没有前景色、不是任何语法色的生效规则或带字体样式的
 /// 规则计入跳过的数量。
-fn syntax(layers: &mut Layers) -> [Option<Color>; 10] {
-    let mut colors = [None; 10];
+fn syntax(layers: &mut Layers) -> [Option<Color>; colors::SYNTAX_SLOTS] {
+    let mut colors = [None; colors::SYNTAX_SLOTS];
     // 每个语法色当前生效的规则：代表作用域的序号、选择器段数、规则序号和颜色。
-    let mut best: [Option<(usize, usize, usize, Color)>; 10] = [None; 10];
+    let mut best: [Option<(usize, usize, usize, Color)>; colors::SYNTAX_SLOTS] =
+        [None; colors::SYNTAX_SLOTS];
     let mut scoped = Vec::new();
     for (index, rule) in layers.rules.iter().enumerate() {
         let settings = rule.get("settings");
@@ -232,7 +234,12 @@ fn syntax(layers: &mut Layers) -> [Option<Color>; 10] {
             .flat_map(|s| s.split(','))
             .map(str::trim)
         {
-            for (key, names) in colors::SCOPES {
+            for (key, names) in colors::BASE_SCOPES.iter().copied().chain(
+                EXTRA_SYNTAX
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| (colors::BASE_SLOTS + index, entry.scopes)),
+            ) {
                 for (rank, name) in names.iter().enumerate() {
                     let Some(depth) = colors::specificity(selector, name) else {
                         continue;
@@ -315,13 +322,19 @@ fn convert_in(
         .unwrap_or(fallback_dark);
     let base = BuiltIn::closest(dark, background);
     let mut tokens = base.tokens;
+    let mut extra = SyntaxExtra::NONE;
     if let Some(c) = background {
         tokens.card = over(c, tokens.card);
     }
     let card = tokens.card;
-    for (target, color) in tokens.syntax.iter_mut().zip(syntax) {
-        if let Some(c) = color {
+    for (target, color) in tokens.syntax.iter_mut().zip(&syntax[..colors::BASE_SLOTS]) {
+        if let Some(c) = *color {
             *target = over(c, card);
+        }
+    }
+    for (target, color) in extra.slots_mut().zip(&syntax[colors::BASE_SLOTS..]) {
+        if let Some(c) = *color {
+            *target = Some(over(c, card));
         }
     }
     for &(slot, keys) in colors::WORKBENCH {
@@ -338,8 +351,9 @@ fn convert_in(
         .to_owned();
     Ok(Import {
         name,
-        palette: base.build(tokens),
+        palette: base.build_with(tokens, extra),
         tokens,
+        extra,
         skipped: layers.skipped,
         base: base.id,
     })

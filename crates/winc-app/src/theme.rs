@@ -194,6 +194,24 @@ pub struct Palette {
     pub syntax_property: Color,
     /// 变量展开的起止符。
     pub syntax_interpolation: Color,
+    /// 包名、命名空间。
+    pub syntax_package: Color,
+    /// 局部变量。
+    pub syntax_variable: Color,
+    /// 全局（包级）变量。
+    pub syntax_global: Color,
+    /// 常量。
+    pub syntax_constant: Color,
+    /// 函数或方法的参数。
+    pub syntax_parameter: Color,
+    /// 枚举类型及底层为整数的命名类型的引用。
+    pub syntax_enum: Color,
+    /// 运算符。
+    pub syntax_operator: Color,
+    /// 方法接收者。
+    pub syntax_receiver: Color,
+    /// 短变量声明（`:=`）引入的临时变量。
+    pub syntax_temporary: Color,
 
     /// 终端的 16 色（黑、红、绿、黄、蓝、品红、青、白，再是各自的亮色）。
     pub ansi: [Color; 16],
@@ -359,6 +377,120 @@ struct Tokens {
     ansi: [Color; 16],
 }
 
+/// 一种额外语法色的定义。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ExtraSyntax {
+    /// `colors.syntax` 中的键名。
+    pub(super) key: &'static str,
+    /// 未覆盖时沿用 `Tokens::syntax` 的下标。
+    pub(super) fallback: usize,
+    /// VS Code 主题导入时代表这种颜色的作用域。
+    pub(super) scopes: &'static [&'static str],
+}
+
+/// 额外语法色的定义表，顺序即 [`SyntaxExtra`] 各槽位的下标。
+pub(super) const EXTRA_SYNTAX: [ExtraSyntax; 9] = [
+    ExtraSyntax {
+        key: "package",
+        fallback: 2,
+        scopes: &[
+            "entity.name.namespace",
+            "entity.name.package",
+            "support.other.namespace",
+        ],
+    },
+    ExtraSyntax {
+        key: "variable",
+        fallback: 8,
+        scopes: &["variable.other.local", "variable.other.readwrite"],
+    },
+    ExtraSyntax {
+        key: "global",
+        fallback: 8,
+        scopes: &["variable.other.global"],
+    },
+    ExtraSyntax {
+        key: "constant",
+        fallback: 2,
+        scopes: &[
+            "variable.other.constant",
+            "variable.other.enummember",
+            "constant.other",
+        ],
+    },
+    ExtraSyntax {
+        key: "parameter",
+        fallback: 8,
+        scopes: &["variable.parameter"],
+    },
+    ExtraSyntax {
+        key: "enum",
+        fallback: 2,
+        scopes: &[
+            "entity.name.type.enum",
+            "support.type.enum",
+            "entity.name.type.numeric",
+        ],
+    },
+    ExtraSyntax {
+        key: "operator",
+        fallback: 0,
+        scopes: &["keyword.operator"],
+    },
+    ExtraSyntax {
+        key: "receiver",
+        fallback: 8,
+        scopes: &[
+            "variable.other.receiver",
+            "variable.receiver",
+            "meta.function.receiver",
+        ],
+    },
+    ExtraSyntax {
+        key: "temporary",
+        fallback: 8,
+        scopes: &["variable.other.assignment", "variable.other.definition"],
+    },
+];
+
+/// 用户主题额外可覆盖的语法色；未设置时沿用基础语法色。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct SyntaxExtra {
+    /// 各额外语法色的覆盖值，下标同 [`EXTRA_SYNTAX`]。
+    slots: [Option<Color>; EXTRA_SYNTAX.len()],
+}
+
+impl SyntaxExtra {
+    /// 没有覆盖时的取值；内置主题和旧自定义主题都从它开始。
+    pub(super) const NONE: Self = Self {
+        slots: [None; EXTRA_SYNTAX.len()],
+    };
+
+    /// 返回第 `index` 个额外语法色槽位。
+    pub(super) fn slot_mut(&mut self, index: usize) -> Option<&mut Option<Color>> {
+        self.slots.get_mut(index)
+    }
+
+    /// 返回全部额外语法色槽位的可变迭代器，顺序同 [`EXTRA_SYNTAX`]。
+    pub(super) fn slots_mut(&mut self) -> impl Iterator<Item = &mut Option<Color>> {
+        self.slots.iter_mut()
+    }
+
+    /// 把覆盖值叠在基础语法色 `syntax` 上，返回最终颜色。
+    pub(super) const fn resolve(self, syntax: &[Color; 10]) -> [Color; EXTRA_SYNTAX.len()] {
+        let mut out = [syntax[0]; EXTRA_SYNTAX.len()];
+        let mut index = 0;
+        while index < EXTRA_SYNTAX.len() {
+            out[index] = match self.slots[index] {
+                Some(color) => color,
+                None => syntax[EXTRA_SYNTAX[index].fallback],
+            };
+            index += 1;
+        }
+        out
+    }
+}
+
 /// 把 `fg` 按 `t`（0–1）叠在不透明的 `bg` 上，得到不透明的颜色。
 const fn mix(fg: Color, bg: Color, t: f32) -> Color {
     Color {
@@ -399,6 +531,12 @@ impl Palette {
     /// 深色主题在卡片上叠白、浅色主题叠黑，得到悬停、选中、边线、当前行这些层次；两边的浓度
     /// 各自调过，看上去一样深。
     const fn build(t: Tokens) -> Palette {
+        Palette::build_with(t, SyntaxExtra::NONE)
+    }
+
+    /// 按基本颜色 `t` 和用户主题的额外语法色覆盖算出整套配色。
+    const fn build_with(t: Tokens, extra: SyntaxExtra) -> Palette {
+        let extra = extra.resolve(&t.syntax);
         let dark = t.dark;
         let ink = if dark { WHITE } else { BLACK };
         // 当前标签：叠在卡片上的颜色和底、边各叠多少。
@@ -500,6 +638,15 @@ impl Palette {
             syntax_decorator: t.syntax[7],
             syntax_property: t.syntax[8],
             syntax_interpolation: t.syntax[9],
+            syntax_package: extra[0],
+            syntax_variable: extra[1],
+            syntax_global: extra[2],
+            syntax_constant: extra[3],
+            syntax_parameter: extra[4],
+            syntax_enum: extra[5],
+            syntax_operator: extra[6],
+            syntax_receiver: extra[7],
+            syntax_temporary: extra[8],
             ansi: t.ansi,
         }
     }
@@ -565,8 +712,16 @@ impl Palette {
             TokenKind::Decorator => self.syntax_decorator,
             TokenKind::Property => self.syntax_property,
             TokenKind::Interpolation => self.syntax_interpolation,
+            TokenKind::Namespace => self.syntax_package,
+            TokenKind::Variable => self.syntax_variable,
+            TokenKind::Global => self.syntax_global,
+            TokenKind::Constant => self.syntax_constant,
+            TokenKind::Parameter => self.syntax_parameter,
+            TokenKind::Enum => self.syntax_enum,
+            TokenKind::Operator => self.syntax_operator,
+            TokenKind::Receiver => self.syntax_receiver,
+            TokenKind::Temporary => self.syntax_temporary,
             // 以下类别还没有单独的主题色，借用词法上最接近的一类。
-            TokenKind::Variable => self.syntax_property,
             TokenKind::Type => self.syntax_builtin,
             TokenKind::Escape => self.syntax_number,
             TokenKind::Tag => self.syntax_keyword,

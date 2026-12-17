@@ -1,17 +1,28 @@
 //! 语义标记的按需查询、后台换算和行内着色叠加。
 
+mod decode;
+mod languages;
+
 use std::cell::Cell;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use decode::{DecodeInput, decode};
 use ropey::Rope;
 use winc_core::text::MAX_LINE_CHARS;
 use winc_editor::ByteEdit;
-use winc_lsp::{
-    InteractiveRequest, Position, PositionEncoding, Request, SemanticOptions, SemanticTokens,
-};
-use winc_syntax::{Token, TokenKind};
+use winc_lsp::{InteractiveRequest, Position, Request, SemanticTokens};
+use winc_syntax::Token;
+
+#[cfg(test)]
+use decode::{base_token_kind, decode_fresh};
+#[cfg(test)]
+use languages::Modifiers;
+#[cfg(test)]
+use winc_lsp::{PositionEncoding, SemanticOptions};
+#[cfg(test)]
+use winc_syntax::TokenKind;
 
 use super::features::{Feature, Lane};
 use super::*;
@@ -70,6 +81,8 @@ struct DocumentTokens {
     shift: Cell<Option<ShiftMemo>>,
     /// 服务器要求重新请求后尚未收到新的全文标记；期间仍显示旧标记。
     stale: bool,
+    /// 当前或最近一次语言源码分析，语言或版本不符时视为过期。
+    source: Option<Arc<languages::Source>>,
 }
 
 impl DocumentTokens {
@@ -184,6 +197,8 @@ pub(crate) struct SemanticResult {
     cache: Option<Cache>,
     /// 是否需要在增量无效时重新请求全文。
     delta: bool,
+    /// 本次解码使用的语言源码分析，供同版本的下一次解码复用。
+    source: Option<Arc<languages::Source>>,
 }
 
 impl App {
@@ -274,14 +289,20 @@ impl App {
         tokens: SemanticTokens,
         range: Option<Range<usize>>,
     ) {
-        let Some(rope) = self
-            .editor
-            .document(pending.doc)
-            .and_then(|doc| doc.text().rope())
-            .cloned()
-        else {
+        let Some((rope, language)) = self.editor.document(pending.doc).and_then(|doc| {
+            doc.text()
+                .rope()
+                .cloned()
+                .map(|rope| (rope, doc.highlighter.language().id))
+        }) else {
             return;
         };
+        let cached_source = self
+            .lsp
+            .semantic
+            .entries
+            .get(&pending.doc)
+            .and_then(|entry| entry.source.clone());
         let hub = self.lsp_hub();
         let options = (hub.borrow().servers())
             .find(|(_, server)| server.wake == wake)
@@ -305,14 +326,19 @@ impl App {
         let work = move || {
             let delta = matches!(tokens, SemanticTokens::Delta { .. });
             let keep_raw = range.is_none() && options.delta;
+            let mut source = cached_source;
             let cache = decode(
                 tokens,
                 previous.as_deref().map(Vec::as_slice),
-                &options,
-                &rope,
-                encoding,
-                revision,
-                keep_raw,
+                DecodeInput {
+                    options: &options,
+                    rope: &rope,
+                    language,
+                    encoding,
+                    revision,
+                    keep_raw,
+                    source: &mut source,
+                },
             );
             SemanticResult {
                 wake,
@@ -321,6 +347,7 @@ impl App {
                 range,
                 cache,
                 delta,
+                source,
             }
         };
         if let Some(proxy) = self.link.proxy.clone() {
@@ -347,6 +374,14 @@ impl App {
         }
         let state = &mut self.lsp.semantic;
         let entry = state.entries.entry(result.doc).or_default();
+        if let Some(source) = result.source
+            && entry
+                .source
+                .as_ref()
+                .is_none_or(|old| old.revision() <= source.revision())
+        {
+            entry.source = Some(source);
+        }
         let Some(cache) = result.cache else {
             if result.delta {
                 entry.full = None;
@@ -462,154 +497,6 @@ impl App {
     }
 }
 
-/// 校验增量的界限后在原数组上合并。多个编辑的位置均以原数组为准。
-fn delta_data(previous: &[u32], mut edits: Vec<winc_lsp::SemanticEdit>) -> Option<Vec<u32>> {
-    edits.sort_by_key(|edit| edit.start);
-    let mut check = 0_usize;
-    let mut deleted = 0_usize;
-    let mut inserted = 0_usize;
-    for edit in &edits {
-        if edit.start < check {
-            return None;
-        }
-        check = edit.start.checked_add(edit.delete)?;
-        if check > previous.len() {
-            return None;
-        }
-        deleted += edit.delete;
-        inserted = inserted.checked_add(edit.data.len())?;
-    }
-    let len = (previous.len() - deleted).checked_add(inserted)?;
-    let mut data = Vec::with_capacity(len);
-    let mut from = 0;
-    for edit in edits {
-        data.extend_from_slice(&previous[from..edit.start]);
-        from = edit.start + edit.delete;
-        data.extend(edit.data);
-    }
-    data.extend_from_slice(&previous[from..]);
-    Some(data)
-}
-
-/// 将压缩的相对位置解码成行内字符范围，忽略无法映射样式的类别。
-fn decode(
-    tokens: SemanticTokens,
-    previous: Option<&[u32]>,
-    options: &SemanticOptions,
-    rope: &Rope,
-    encoding: PositionEncoding,
-    revision: u64,
-    keep_raw: bool,
-) -> Option<Cache> {
-    let (result_id, mut raw) = match tokens {
-        SemanticTokens::Full { id, data } => (id, data),
-        SemanticTokens::Delta { id, edits } => (id, delta_data(previous?, edits)?),
-    };
-    if !raw.len().is_multiple_of(5) {
-        return None;
-    }
-    let kinds: Vec<_> = options.types.iter().map(|name| token_kind(name)).collect();
-    let bit = |name| {
-        options
-            .modifiers
-            .iter()
-            .position(|item| item == name)
-            .and_then(|n| 1_u32.checked_shl(n as u32))
-            .unwrap_or(0)
-    };
-    let builtin = bit("defaultLibrary");
-    let readonly = bit("readonly");
-    let mut line = 0_usize;
-    let mut col = 0_usize;
-    let mut out: Vec<LineToken> = Vec::with_capacity(raw.len() / 5);
-    for [down, offset, len, kind, bits] in raw.as_chunks::<5>().0 {
-        line = line.checked_add(*down as usize)?;
-        // 标记按行排列：行号超出当前文本（结果已经过时）时其后的也都超出。`offset` 此时取文末，
-        // 不能据此判断。
-        if line >= rope.len_lines() {
-            break;
-        }
-        col = if *down == 0 {
-            col.checked_add(*offset as usize)?
-        } else {
-            *offset as usize
-        };
-        let Some(mut kind) = kinds.get(*kind as usize).copied().flatten() else {
-            continue;
-        };
-        if bits & builtin != 0 || (bits & readonly != 0 && kind == TokenKind::Variable) {
-            kind = TokenKind::Builtin;
-        }
-        let Some(start) = encoding.offset(
-            rope,
-            Position {
-                line,
-                character: col,
-            },
-        ) else {
-            continue;
-        };
-        let Some(end) = encoding.offset(
-            rope,
-            Position {
-                line,
-                character: col.checked_add(*len as usize)?,
-            },
-        ) else {
-            continue;
-        };
-        let line_start = rope.line_to_char(line);
-        let (start, end) = (start - line_start, end - line_start);
-        if start < end
-            && !out
-                .last()
-                .is_some_and(|last| last.line == line && last.token.end > start)
-        {
-            out.push(LineToken {
-                line,
-                token: Token { start, end, kind },
-            });
-        }
-    }
-    out.shrink_to_fit();
-    let (result_id, raw) = if keep_raw && result_id.is_some() {
-        raw.shrink_to_fit();
-        (result_id, Some(Arc::new(raw)))
-    } else {
-        (None, None)
-    };
-    Some(Cache {
-        revision,
-        lines: rope.len_lines(),
-        result_id,
-        raw,
-        tokens: out,
-    })
-}
-
-/// 将服务器的标记类别映射到现有主题槽位，包括标准类别和常用扩展类别中含义明确的几种。
-///
-/// 类型别名、联合、概念和内置类型按类型着色。其余扩展类别没有对应的槽位，保留词法着色：
-/// `bracket` 与词法着色中的其他括号一致，`label`、`unknown` 没有固定的含义。
-fn token_kind(name: &str) -> Option<TokenKind> {
-    use TokenKind as K;
-    Some(match name {
-        "namespace" | "type" | "class" | "enum" | "interface" | "struct" | "typeParameter"
-        | "typeAlias" | "typedef" | "union" | "concept" | "builtinType" => K::Type,
-        "parameter" | "variable" => K::Variable,
-        "property" | "event" => K::Property,
-        "enumMember" => K::Builtin,
-        "function" | "method" | "macro" => K::Function,
-        "keyword" | "modifier" => K::Keyword,
-        "comment" => K::Comment,
-        "string" | "regexp" => K::String,
-        "number" => K::Number,
-        "operator" => K::Separator,
-        "decorator" => K::Decorator,
-        _ => return None,
-    })
-}
-
 /// 把一行中与显示范围 `from..from + len`（字符，相对行首）相交的标记叠加到词法结果上。
 ///
 /// 范围截止于 [`MAX_LINE_CHARS`]，与词法着色的上限相同；按二分查找定位，只遍历范围内的标记。
@@ -686,11 +573,12 @@ fn tokens_beyond_the_text_are_dropped() {
         id: None,
         data: vec![0, 3, 5, 0, 0, 39, 0, 4, 0, 0],
     };
-    let cache = decode(
+    let cache = decode_fresh(
         tokens,
         None,
         &options,
         &rope,
+        "rust",
         PositionEncoding::Utf16,
         1,
         false,
@@ -720,7 +608,7 @@ fn range_cache_drops_raw_data_while_full_delta_base_applies_edits() {
     ]);
 
     // 范围缓存不作为增量基准，解码后释放原始数组并收缩标记缓冲。
-    let range = decode(
+    let range = decode_fresh(
         SemanticTokens::Full {
             id: Some("range-1".into()),
             data: padded.clone(),
@@ -728,6 +616,7 @@ fn range_cache_drops_raw_data_while_full_delta_base_applies_edits() {
         None,
         &options,
         &rope,
+        "rust",
         PositionEncoding::Utf32,
         1,
         false,
@@ -755,7 +644,7 @@ fn range_cache_drops_raw_data_while_full_delta_base_applies_edits() {
     );
 
     // 缺少标识的全文结果同样无法用于增量，不保留原始数组。
-    let full_without_id = decode(
+    let full_without_id = decode_fresh(
         SemanticTokens::Full {
             id: None,
             data: padded.clone(),
@@ -763,6 +652,7 @@ fn range_cache_drops_raw_data_while_full_delta_base_applies_edits() {
         None,
         &options,
         &rope,
+        "rust",
         PositionEncoding::Utf32,
         1,
         true,
@@ -777,7 +667,7 @@ fn range_cache_drops_raw_data_while_full_delta_base_applies_edits() {
     );
 
     // 带标识的全文结果保留紧凑原始数组，并收缩到实际长度。
-    let full = decode(
+    let full = decode_fresh(
         SemanticTokens::Full {
             id: Some("v1".into()),
             data: padded,
@@ -785,6 +675,7 @@ fn range_cache_drops_raw_data_while_full_delta_base_applies_edits() {
         None,
         &options,
         &rope,
+        "rust",
         PositionEncoding::Utf32,
         1,
         true,
@@ -799,7 +690,7 @@ fn range_cache_drops_raw_data_while_full_delta_base_applies_edits() {
 
     // 基于全文原始数组应用增量，把 beta 改为 Function 并新增标记。
     let updated_rope = Rope::from_str("fn alpha(beta) { gamma }\n");
-    let delta = decode(
+    let delta = decode_fresh(
         SemanticTokens::Delta {
             id: Some("v2".into()),
             edits: vec![
@@ -818,6 +709,7 @@ fn range_cache_drops_raw_data_while_full_delta_base_applies_edits() {
         Some(raw.as_slice()),
         &options,
         &updated_rope,
+        "rust",
         PositionEncoding::Utf32,
         2,
         true,
@@ -841,7 +733,7 @@ fn range_cache_drops_raw_data_while_full_delta_base_applies_edits() {
 
     // 越界或重叠的增量编辑会被拒绝。
     assert!(
-        decode(
+        decode_fresh(
             SemanticTokens::Delta {
                 id: Some("v3".into()),
                 edits: vec![
@@ -860,10 +752,232 @@ fn range_cache_drops_raw_data_while_full_delta_base_applies_edits() {
             Some(delta_raw.as_slice()),
             &options,
             &updated_rope,
+            "rust",
             PositionEncoding::Utf32,
             3,
             true,
         )
         .is_none()
+    );
+}
+
+#[test]
+fn semantic_modifiers_map_package_parameter_constant_global_enum_and_operator() {
+    let options = SemanticOptions {
+        types: vec![
+            "namespace".into(),
+            "parameter".into(),
+            "variable".into(),
+            "type".into(),
+            "operator".into(),
+            "function".into(),
+        ],
+        modifiers: vec![
+            "defaultLibrary".into(),
+            "readonly".into(),
+            "static".into(),
+            "number".into(),
+        ],
+        full: true,
+        delta: false,
+        range: true,
+    };
+    let rope = Rope::from_str("package main\nfunc f(p X) { x = c + nil }\nvar g = 1\n");
+    let cache = decode_fresh(
+        SemanticTokens::Full {
+            id: None,
+            data: vec![
+                0, 8, 4, 0, 0, // main，对应 Namespace
+                1, 0, 4, 5, 0, // func，对应 Function
+                0, 5, 1, 5, 0, // f，对应 Function
+                0, 2, 1, 1, 0, // p，对应 Parameter
+                0, 2, 1, 3, 8, // X：type + number，对应 Enum
+                0, 5, 1, 2, 0, // x，对应 Variable
+                0, 2, 1, 4, 0, // =，对应 Operator
+                0, 2, 1, 2, 2, // c：variable + readonly，对应 Constant
+                0, 2, 1, 4, 0, // +，对应 Operator
+                0, 2, 3, 2, 3, // nil：variable + readonly + defaultLibrary，对应 Keyword
+                1, 4, 1, 2, 4, // g：variable + static，对应 Global
+            ],
+        },
+        None,
+        &options,
+        &rope,
+        "go",
+        PositionEncoding::Utf32,
+        1,
+        false,
+    )
+    .unwrap();
+    let kinds: Vec<_> = cache.tokens.iter().map(|item| item.token.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            TokenKind::Namespace,
+            TokenKind::Function,
+            TokenKind::Function,
+            TokenKind::Parameter,
+            TokenKind::Enum,
+            TokenKind::Variable,
+            TokenKind::Operator,
+            TokenKind::Constant,
+            TokenKind::Operator,
+            TokenKind::Keyword,
+            TokenKind::Global,
+        ]
+    );
+    let numeric = Modifiers {
+        default_library: true,
+        number: true,
+        ..Modifiers::default()
+    };
+    assert_eq!(base_token_kind("type", numeric), Some(TokenKind::Builtin));
+    assert_eq!(
+        languages::adjust_kind("go", "type", numeric, TokenKind::Builtin),
+        TokenKind::Builtin
+    );
+    assert_eq!(
+        languages::adjust_kind(
+            "go",
+            "type",
+            Modifiers {
+                number: true,
+                ..Modifiers::default()
+            },
+            TokenKind::Type,
+        ),
+        TokenKind::Enum
+    );
+    let constant = Modifiers {
+        default_library: true,
+        readonly: true,
+        ..Modifiers::default()
+    };
+    assert_eq!(
+        base_token_kind("variable", constant),
+        Some(TokenKind::Builtin)
+    );
+    assert_eq!(
+        languages::adjust_kind("go", "variable", constant, TokenKind::Builtin),
+        TokenKind::Keyword
+    );
+    assert_eq!(
+        languages::adjust_kind("rust", "variable", constant, TokenKind::Builtin),
+        TokenKind::Builtin
+    );
+}
+
+#[test]
+fn go_analysis_is_reused_for_same_revision_and_rebuilt_after_edit() {
+    let options = SemanticOptions {
+        types: vec!["variable".into()],
+        modifiers: vec![],
+        full: true,
+        delta: false,
+        range: true,
+    };
+    let tokens = || SemanticTokens::Full {
+        id: None,
+        data: vec![1, 4, 1, 0, 0],
+    };
+    let rope = Rope::from_str("func (s *T) M() {\n    s.x = 1\n}\n");
+    let mut source = None;
+    let first = decode(
+        tokens(),
+        None,
+        DecodeInput {
+            options: &options,
+            rope: &rope,
+            language: "go",
+            encoding: PositionEncoding::Utf32,
+            revision: 1,
+            keep_raw: false,
+            source: &mut source,
+        },
+    )
+    .unwrap();
+    assert_eq!(first.tokens[0].token.kind, TokenKind::Receiver);
+    let cached = Arc::clone(source.as_ref().unwrap());
+
+    let mut source = Some(Arc::clone(&cached));
+    let second = decode(
+        tokens(),
+        None,
+        DecodeInput {
+            options: &options,
+            rope: &rope,
+            language: "go",
+            encoding: PositionEncoding::Utf32,
+            revision: 1,
+            keep_raw: false,
+            source: &mut source,
+        },
+    )
+    .unwrap();
+    assert_eq!(second.tokens[0].token.kind, TokenKind::Receiver);
+    assert!(Arc::ptr_eq(&cached, source.as_ref().unwrap()));
+
+    let edited = Rope::from_str("func f() {\n    s.x = 1\n}\n");
+    let third = decode(
+        tokens(),
+        None,
+        DecodeInput {
+            options: &options,
+            rope: &edited,
+            language: "go",
+            encoding: PositionEncoding::Utf32,
+            revision: 2,
+            keep_raw: false,
+            source: &mut source,
+        },
+    )
+    .unwrap();
+    assert_eq!(third.tokens[0].token.kind, TokenKind::Variable);
+    assert_eq!(source.as_ref().unwrap().revision(), 2);
+}
+
+#[test]
+fn go_receiver_and_named_results_use_receiver_and_parameter_kinds() {
+    let options = SemanticOptions {
+        types: vec!["variable".into(), "parameter".into()],
+        modifiers: vec![],
+        full: true,
+        delta: false,
+        range: true,
+    };
+    let rope =
+        Rope::from_str("func (s *T) M(p int) (ok bool) {\n    ok = true\n    s.field = ok\n}\n");
+    let cache = decode_fresh(
+        SemanticTokens::Full {
+            id: None,
+            data: vec![
+                0, 6, 1, 0, 0, // s，接收者
+                0, 8, 1, 1, 0, // p，参数
+                0, 8, 2, 0, 0, // ok，命名返回值
+                1, 4, 2, 0, 0, // ok，返回值引用
+                1, 4, 1, 0, 0, // s，接收者引用
+                0, 10, 2, 0, 0, // ok，返回值引用
+            ],
+        },
+        None,
+        &options,
+        &rope,
+        "go",
+        PositionEncoding::Utf32,
+        1,
+        false,
+    )
+    .unwrap();
+    let kinds: Vec<_> = cache.tokens.iter().map(|item| item.token.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            TokenKind::Receiver,
+            TokenKind::Parameter,
+            TokenKind::Parameter,
+            TokenKind::Parameter,
+            TokenKind::Receiver,
+            TokenKind::Parameter,
+        ]
     );
 }

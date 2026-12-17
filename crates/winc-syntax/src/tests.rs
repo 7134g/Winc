@@ -84,6 +84,50 @@ fn limn_cache_matches_fresh_scan_after_edits() {
 }
 
 #[test]
+fn go_highlights_package_name_and_operators() {
+    let language = detect("a.go");
+    let lines = highlight_block(
+        language,
+        "package main\n\nfunc f() {\n\tx := 1 + 2\n\tif x != nil { return }\n}\n",
+    );
+    assert_eq!(
+        lines[0],
+        [
+            Token {
+                start: 0,
+                end: 7,
+                kind: TokenKind::Keyword,
+            },
+            Token {
+                start: 8,
+                end: 12,
+                kind: TokenKind::Namespace,
+            },
+        ]
+    );
+    assert!(lines[3].contains(&Token {
+        start: 3,
+        end: 5,
+        kind: TokenKind::Operator,
+    }));
+    assert!(lines[3].contains(&Token {
+        start: 8,
+        end: 9,
+        kind: TokenKind::Operator,
+    }));
+    assert!(lines[4].contains(&Token {
+        start: 6,
+        end: 8,
+        kind: TokenKind::Operator,
+    }));
+    assert!(lines[4].contains(&Token {
+        start: 9,
+        end: 12,
+        kind: TokenKind::Keyword,
+    }));
+}
+
+#[test]
 fn compound_extension_takes_the_file_before_its_last_extension() {
     let blade = LanguageDefinition {
         id: "blade".into(),

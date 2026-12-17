@@ -29,6 +29,22 @@ pub enum TokenKind {
     Property,
     /// 变量引用（`$name`、`%VAR%`），以及符号（Ruby、Elixir 的 `:name`）。
     Variable,
+    /// 包名、模块名或命名空间。
+    Namespace,
+    /// 函数或方法的参数。
+    Parameter,
+    /// 包级、模块级或全局变量。
+    Global,
+    /// 常量。
+    Constant,
+    /// 枚举类型及枚举类型的引用。
+    Enum,
+    /// 运算符。
+    Operator,
+    /// 方法接收者，如 Go 的接收者、Python 的 `self`、PHP 的 `$this`。
+    Receiver,
+    /// 短声明或推导引入的临时局部变量。
+    Temporary,
     /// 变量展开的起止符，如 Make 中的 `$(` 与 `)`。
     Interpolation,
     /// 标记语言的标签名、样式表选择器中的元素名。

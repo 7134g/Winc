@@ -314,6 +314,11 @@ impl Compiled {
                                 | TokenKind::Number
                                 | TokenKind::Property
                                 | TokenKind::Variable
+                                | TokenKind::Global
+                                | TokenKind::Constant
+                                | TokenKind::Enum
+                                | TokenKind::Receiver
+                                | TokenKind::Temporary
                         )
                     ) || matches!(source.as_bytes()[next - 1], b')' | b']' | b'}');
             }
@@ -647,14 +652,24 @@ pub(super) fn limn_kind(kind: u8) -> limn::TokenKind {
         Some(TokenKind::Keyword | TokenKind::Decorator | TokenKind::Tag | TokenKind::Strong) => {
             L::Keyword
         }
-        Some(TokenKind::Builtin) => L::Constant,
-        Some(TokenKind::Type | TokenKind::Emphasis) => L::Type,
+        Some(TokenKind::Builtin | TokenKind::Constant) => L::Constant,
+        Some(TokenKind::Type | TokenKind::Emphasis | TokenKind::Namespace | TokenKind::Enum) => {
+            L::Type
+        }
+        Some(TokenKind::Operator) => L::Operator,
         Some(TokenKind::String) => L::String,
         Some(TokenKind::Escape) => L::Escape,
         Some(TokenKind::Number) => L::Number,
         Some(TokenKind::Comment) => L::Comment,
         Some(TokenKind::Function | TokenKind::Link) => L::Func,
-        Some(TokenKind::Variable | TokenKind::Interpolation) => L::Variable,
+        Some(
+            TokenKind::Variable
+            | TokenKind::Interpolation
+            | TokenKind::Parameter
+            | TokenKind::Global
+            | TokenKind::Receiver
+            | TokenKind::Temporary,
+        ) => L::Variable,
         Some(TokenKind::Property | TokenKind::Attribute) => L::Property,
         Some(TokenKind::Heading) => L::Section,
         Some(TokenKind::Inserted) => L::Inserted,
