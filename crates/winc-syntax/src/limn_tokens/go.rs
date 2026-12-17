@@ -67,10 +67,11 @@ fn emit_package(
     end == span.end || emit(end..span.end, None, 0)
 }
 
-/// Go 常量中预声明的标识符按关键字着色，其余沿用通用规则。
+/// Go 常量中预声明的标识符按关键字着色，预声明基础类型与枚举共用槽位。
 pub(super) fn language_color(token: &str, kind: L) -> Option<TokenKind> {
     match (kind, token) {
         (L::Constant, "nil" | "true" | "false" | "iota") => Some(TokenKind::Keyword),
+        (L::Type, _) => Some(TokenKind::Enum),
         _ => color(kind),
     }
 }

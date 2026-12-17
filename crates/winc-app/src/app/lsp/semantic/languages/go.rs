@@ -104,7 +104,10 @@ pub(super) fn adjust_kind(name: &str, mods: Modifiers, kind: TokenKind) -> Token
     use TokenKind as K;
     match (name, kind) {
         ("variable", K::Builtin) if mods.default_library && mods.readonly => K::Keyword,
+        // 预声明基础类型与数值命名类型共用 enum 槽位，使 Go 的基础类型保持同一种颜色。
+        ("type", K::Builtin) if mods.default_library => K::Enum,
         ("type", K::Type) if mods.number => K::Enum,
+        ("builtinType", K::Builtin | K::Type) => K::Enum,
         _ => kind,
     }
 }

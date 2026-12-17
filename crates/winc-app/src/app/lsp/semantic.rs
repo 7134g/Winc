@@ -834,7 +834,7 @@ fn semantic_modifiers_map_package_parameter_constant_global_enum_and_operator() 
     assert_eq!(base_token_kind("type", numeric), Some(TokenKind::Builtin));
     assert_eq!(
         languages::adjust_kind("go", "type", numeric, TokenKind::Builtin),
-        TokenKind::Builtin
+        TokenKind::Enum
     );
     assert_eq!(
         languages::adjust_kind(

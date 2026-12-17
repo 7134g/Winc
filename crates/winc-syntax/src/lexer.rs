@@ -37,7 +37,7 @@ pub enum TokenKind {
     Global,
     /// 常量。
     Constant,
-    /// 枚举类型及枚举类型的引用。
+    /// 枚举类型、基础（预声明）类型及枚举类型的引用。
     Enum,
     /// 运算符。
     Operator,

@@ -204,7 +204,7 @@ pub struct Palette {
     pub syntax_constant: Color,
     /// 函数或方法的参数。
     pub syntax_parameter: Color,
-    /// 枚举类型及底层为整数的命名类型的引用。
+    /// 枚举类型、基础类型及底层为整数的命名类型的引用。
     pub syntax_enum: Color,
     /// 运算符。
     pub syntax_operator: Color,

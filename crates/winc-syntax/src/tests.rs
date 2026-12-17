@@ -125,6 +125,12 @@ fn go_highlights_package_name_and_operators() {
         end: 12,
         kind: TokenKind::Keyword,
     }));
+    let builtin = highlight_block(language, "var x uint64\n");
+    assert!(builtin[0].contains(&Token {
+        start: 6,
+        end: 12,
+        kind: TokenKind::Enum,
+    }));
 }
 
 #[test]
