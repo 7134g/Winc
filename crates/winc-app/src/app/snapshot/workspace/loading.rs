@@ -87,6 +87,34 @@ fn a_jump_waits_for_its_tab_and_is_dropped_when_the_tab_closes() {
 }
 
 #[test]
+fn jumping_to_a_loading_file_records_one_back_position() {
+    let dir = winc_config::files::canonicalize(sample_folder("loading-jump-history")).unwrap();
+    let (a, b) = (dir.join("a.rs"), dir.join("b.rs"));
+    std::fs::write(&a, "fn a() {}\n").unwrap();
+    std::fs::write(&b, format!("{}fn b() {{}}\n", "// filler\n".repeat(30))).unwrap();
+    let mut app = app_with(&a, false);
+    app.track_navigation();
+
+    // 读取中的占位光标不是跳转目标的位置：读好并跳过去以后，后退一次就应回到 a.rs。
+    let load = open_unloaded(&mut app, &b);
+    app.jump_to(30, 0, 0);
+    app.track_navigation();
+    deliver(&mut app, load);
+    app.track_navigation();
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(b.as_path())
+    );
+    app.navigate(false);
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(a.as_path())
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn changes_on_disk_while_reading_are_picked_up() {
     let dir = sample_folder("loading-changed");
     let dir = winc_config::files::canonicalize(&dir).unwrap();

@@ -21,6 +21,63 @@ fn active_name(app: &App) -> String {
     app.editor.active().unwrap().name().into_owned()
 }
 
+/// 第 `line` 行第 `col` 列那个字符正中的窗口坐标（行、列从 0 起）。
+fn char_center(app: &App, line: usize, col: usize) -> (f32, f32) {
+    let t = app.layout.text;
+    let doc = app.editor.active().unwrap();
+    let axis = app.metrics.text_x(t.x + TEXT_PAD - doc.scroll_x);
+    let at = |c| axis.x(doc.col_to_x(line, c, app.editor.active_tab_width()));
+    (
+        (at(col) + at(col + 1)) / 2.0,
+        t.y + ((line as f64 - doc.scroll_line) as f32 + 0.5) * app.fonts.line_height,
+    )
+}
+
+fn caret_line(app: &App) -> usize {
+    let doc = app.editor.active().unwrap();
+    doc.text().pos_to_line_col(doc.selection.from()).0
+}
+
+fn selected_text(app: &App) -> String {
+    let doc = app.editor.active().unwrap();
+    doc.text_range(doc.selection.from(), doc.selection.to())
+        .unwrap_or_default()
+}
+
+/// 按住主修饰键点击方法名是跳转，不参与连击计数：普通点击后紧接着点，或连续快速点，都仍跳转。
+#[test]
+fn modifier_click_always_jumps_without_joining_click_runs() {
+    let dir = winc_config::files::canonicalize(sample_folder("definition-modifier-click")).unwrap();
+    let path = dir.join("jump.rs");
+    std::fs::write(&path, "fn target() {}\nfn main() {\n    target();\n}\n").unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    let at = char_center(&app, 2, 5);
+
+    click(&mut app, at);
+    app.pointer.modifiers = command_modifiers();
+    click(&mut app, at);
+    assert_eq!(caret_line(&app), 0);
+    assert_eq!(selected_text(&app), "target");
+
+    let call = app
+        .editor
+        .active()
+        .unwrap()
+        .text_range(0, usize::MAX)
+        .unwrap()
+        .match_indices("target")
+        .nth(1)
+        .unwrap()
+        .0
+        + 1;
+    app.select(call, call);
+    click(&mut app, at);
+    assert_eq!(caret_line(&app), 0);
+    assert_eq!(selected_text(&app), "target");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_member_call_goes_to_the_receiver_type_not_the_same_name_here() {
     let dir = winc_config::files::canonicalize(sample_folder("definition-receiver")).unwrap();
