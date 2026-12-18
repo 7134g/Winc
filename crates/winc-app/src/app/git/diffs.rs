@@ -2,6 +2,7 @@
 //! 比较，以及收下后台准备好的结果。
 
 use winc_editor::FolderLinks;
+use winc_editor::encoding::TextEncoding;
 
 use super::*;
 
@@ -50,8 +51,8 @@ pub(super) struct Snapshot {
     text: Rope,
     /// 发起比较时的文档版本号，记进差异视图（`DiffView::source`）。
     pub(super) revision: u64,
-    /// 文档的编码，左侧内容按该编码解码。
-    encoding: Encoding,
+    /// 文档的编码和 Unicode 转义写法，左侧内容按编码解码，右侧逐行追溯按它还原成文件字节。
+    encoding: TextEncoding,
     /// 发起比较时文档是否有未保存的修改。
     dirty: bool,
     /// 文档的语言，左右两侧都按该语言着色。
@@ -146,9 +147,12 @@ pub(super) fn prepare(
                 .as_ref()
                 .map_or_else(|| winc_syntax::detect(&name), |s| s.language);
             let known = snapshot.map(|s| s.encoding);
-            let decoded = bytes.map(|b| match known {
-                Some(encoding) => (decode_known(&b, encoding), encoding),
-                None => decode_unknown(&b),
+            let decoded = bytes.map(|b| match &known {
+                Some(encoding) => (decode_known(&b, encoding.encoding()), encoding.clone()),
+                None => {
+                    let (text, encoding) = decode_unknown(&b);
+                    (text, TextEncoding::new(encoding))
+                }
             });
             let title = match decoded {
                 Some(_) => t!("git-diff-side-index"),
@@ -174,7 +178,12 @@ pub(super) fn prepare(
                 }
                 Ok(bytes) => {
                     let (text, encoding) = decode_unknown(&bytes);
-                    (Some(text), Some(encoding), worktree_title(false), language)
+                    (
+                        Some(text),
+                        Some(TextEncoding::new(encoding)),
+                        worktree_title(false),
+                        language,
+                    )
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     (None, None, t!("git-diff-side-worktree-deleted"), language)
@@ -186,8 +195,8 @@ pub(super) fn prepare(
             }
         }
     };
-    let old = left.map(|bytes| match encoding {
-        Some(encoding) => decode_known(&bytes, encoding),
+    let old = left.map(|bytes| match &encoding {
+        Some(encoding) => decode_known(&bytes, encoding.encoding()),
         None => decode_unknown(&bytes).0,
     });
     let old_title = match (kind, &old, oid) {
@@ -200,21 +209,22 @@ pub(super) fn prepare(
     // 右侧是工作区且文件存在时才可编辑。路径换成文档路径的写法，以便与已打开的标签匹配。
     let worktree = kind != DiffKind::Staged;
     let editable = (worktree && new.is_some()).then(|| links.document_path(path));
-    let blame = |rev: Option<&str>| BlameSource {
+    let blame = |rev: Option<&str>, text_encoding: Option<TextEncoding>| BlameSource {
         root: root.to_path_buf(),
         path: path.to_path_buf(),
         rev: rev.map(str::to_owned),
+        text_encoding,
     };
     // 暂存区中的内容没有对应的提交，这一侧不提供逐行追溯。
     let mut left = DiffSide::new(old_title, old.as_deref().unwrap_or(""), None, language)
         .with_missing(old.is_none());
     if kind != DiffKind::Unstaged {
-        left = left.with_blame(blame(Some(oid.unwrap_or("HEAD"))));
+        left = left.with_blame(blame(Some(oid.unwrap_or("HEAD")), None));
     }
     let mut right = DiffSide::new(title, new.as_deref().unwrap_or(""), editable, language)
         .with_missing(new.is_none());
     if worktree {
-        right = right.with_blame(blame(None));
+        right = right.with_blame(blame(None, encoding));
     }
     let mut view = DiffView::new_with(left, right, indent_heuristic);
     view.source = revision.filter(|_| worktree);
@@ -290,7 +300,7 @@ impl App {
             Some(Snapshot {
                 text: d.text().rope()?.clone(),
                 revision: d.revision,
-                encoding: d.encoding,
+                encoding: d.text_encoding(),
                 dirty: d.is_dirty(),
                 language: d.highlighter.language(),
             })

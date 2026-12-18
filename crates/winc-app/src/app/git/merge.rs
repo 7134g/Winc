@@ -388,6 +388,7 @@ impl App {
                 root: review.root.clone(),
                 path: review.from.clone(),
                 rev: Some(rev.to_owned()),
+                text_encoding: None,
             };
             let mut side = DiffSide::new(title, text, None, language).with_blame(blame);
             side.highlighter = self.editor.highlighter(language);

@@ -490,7 +490,7 @@ pub fn encode(text: &str, encoding: Encoding) -> Result<Vec<u8>, char> {
 /// 按 Unicode 转义读入的文件中，含转义或其他字符的各行在文件中原来的写法。
 ///
 /// 保存时未修改的行按原来的写法写回，修改或新增的行按文件中多数行的写法写，见 [`encode_with`]。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct EscapeOrigin {
     /// 显示的一行（不含换行符）对应的文件中的写法；同样内容的行按出现的顺序排列。
     lines: std::collections::HashMap<String, Vec<String>>,

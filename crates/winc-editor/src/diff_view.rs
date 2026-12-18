@@ -18,6 +18,7 @@ use winc_syntax::{Highlighter, Language};
 use crate::document::rope_starts_quoted;
 use crate::editing::folding::line_breaks;
 use crate::editing::scopes::{self, FoldRange, Scope, ScopeMemo};
+use crate::encoding::TextEncoding;
 
 mod layout;
 
@@ -48,6 +49,8 @@ pub struct BlameSource {
     pub path: PathBuf,
     /// 提交号；`None` 是该侧的文字。
     pub rev: Option<String>,
+    /// `rev` 为 `None` 时按原编码还原该侧文字所需的信息；`None` 时按 UTF-8。
+    pub text_encoding: Option<TextEncoding>,
 }
 
 /// 差异的一侧。
