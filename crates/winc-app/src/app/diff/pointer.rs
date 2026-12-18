@@ -168,7 +168,6 @@ impl App {
         if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
             view.focus = None;
         }
-        let count = self.click_count(x, y);
         let (shift, alt) = (
             self.pointer.modifiers.shift_key(),
             self.pointer.modifiers.alt_key(),
@@ -203,8 +202,14 @@ impl App {
             self.pointer.modifiers.super_key()
         } else {
             self.pointer.modifiers.control_key()
-        } && count == 1
-            && !on_gutter;
+        } && !on_gutter;
+        // 跳转不参与连击：先普通点一下再按住修饰键点同处，或连续快速点击，都仍按单击跳转。
+        let count = if jump {
+            self.pointer.last_click = None;
+            1
+        } else {
+            self.click_count(x, y)
+        };
         if let Some(side) = read_side {
             let unit = if on_gutter {
                 SelectUnit::Line
