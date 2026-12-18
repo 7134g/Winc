@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::encoding::TextEncoding;
+
 /// 按说明或作者筛选时为提交图遍历的历史长度上限（个提交），超出时不画图。
 ///
 /// 画图使筛选多遍历两次历史。在 10 万个提交的本机仓库上实测各约 0.3 s，遍历结果每个提交约
@@ -482,6 +484,47 @@ impl Git {
         Ok(String::new())
     }
 
+    /// 逐行追溯编辑器中的文字：按 `encoding` 还原成文件中的字节后交给 `git blame`。
+    ///
+    /// 编码表示不了字符的行按 UTF-8 写出，只有这些行算作未提交。工作区的换行符写法可能和提交里的
+    /// 不同（例如仓库里是 LF，工作区是 CRLF，而 `core.autocrlf` 为 false）：`git blame` 会把这些行
+    /// 全算作未提交。换行符的写法不算改动，与差异视图一致，改用另一种写法重试。
+    ///
+    /// # Errors
+    ///
+    /// `git` 运行失败（文件没被跟踪、仓库还没有提交）时返回原因。
+    pub fn blame_text(
+        &self,
+        root: &Path,
+        path: &Path,
+        text: &str,
+        encoding: &TextEncoding,
+        cancel: &Cancel,
+    ) -> Result<Blame, String> {
+        let first = self.blame(
+            root,
+            path,
+            encode_contents(text.to_owned(), encoding),
+            cancel,
+        )?;
+        if !needs_line_ending_retry(&first, text) {
+            return Ok(first);
+        }
+        let lf = text.replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        let mut best = first;
+        for variant in [lf, crlf] {
+            if variant == text {
+                continue;
+            }
+            let result = self.blame(root, path, encode_contents(variant, encoding), cancel)?;
+            if committed_lines(&result) > committed_lines(&best) {
+                best = result;
+            }
+        }
+        Ok(best)
+    }
+
     /// 逐行追溯：返回每一行最后是哪次提交改的。
     ///
     /// `contents` 是编辑器里该文件当前的内容（含未保存的修改），改过还没提交的行算「未提交」。
@@ -717,6 +760,50 @@ impl Git {
         command.arg(format!("{rev}^{{tree}}"));
         self.run(&mut command, SHOW_TIMEOUT, cancel).is_ok()
     }
+}
+
+/// 把编辑器中的文字按原编码编成文件字节。
+///
+/// 编码表示不了字符的行（尚未保存的新字符）按 UTF-8 写出：只有这些行显示为未提交，其余行仍能
+/// 追溯到提交。
+fn encode_contents(text: String, encoding: &TextEncoding) -> Vec<u8> {
+    if encoding.is_utf8() {
+        return text.into_bytes();
+    }
+    if let Ok(bytes) = encoding.encode(&text) {
+        return bytes;
+    }
+    let mut out = Vec::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        match encoding.encode(line) {
+            Ok(bytes) => out.extend_from_slice(&bytes),
+            Err(_) => out.extend_from_slice(line.as_bytes()),
+        }
+    }
+    out
+}
+
+/// 追溯结果里归属于提交的行数。
+fn committed_lines(blame: &Blame) -> usize {
+    blame
+        .lines
+        .iter()
+        .filter(|&&index| {
+            blame
+                .commits
+                .get(index as usize)
+                .is_some_and(|commit| !commit.uncommitted)
+        })
+        .count()
+}
+
+/// 除末尾没有换行符的行之外，追溯结果是否全部算作未提交。
+fn needs_line_ending_retry(blame: &Blame, text: &str) -> bool {
+    if !text.contains('\n') || blame.lines.is_empty() {
+        return false;
+    }
+    let committed = committed_lines(blame);
+    committed == 0 || (committed == 1 && !text.ends_with('\n') && blame.lines.len() > 1)
 }
 
 /// 追加日志按说明、作者和日期筛选的选项。

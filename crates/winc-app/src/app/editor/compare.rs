@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use ropey::Rope;
 use winc_editor::diff_view::{BlameSource, DiffSide, DiffView};
+use winc_editor::encoding::TextEncoding;
 use winc_editor::format::Cancel;
 use winc_editor::{Document, Encoding, LARGE_FILE, PreviewKind};
 use winc_i18n::t;
@@ -236,7 +237,7 @@ impl App {
         });
     }
 
-    /// 准备单文件版本比较的右侧信息；文件已在编辑器中打开时直接取其缓冲区与语言。
+    /// 准备单文件版本比较的右侧信息；文件已在编辑器中打开时直接取其缓冲区、编码与语言。
     #[allow(clippy::type_complexity)]
     fn prepare_file_compare(
         &mut self,
@@ -244,7 +245,7 @@ impl App {
     ) -> Option<(
         String,
         String,
-        Option<(Rope, u64)>,
+        Option<(Rope, u64, TextEncoding)>,
         &'static winc_syntax::Language,
     )> {
         let name = winc_editor::display_name(path).into_owned();
@@ -258,7 +259,7 @@ impl App {
         let (right_buffer, language) = match open {
             Some(doc) => match doc.text().rope() {
                 Some(rope) => (
-                    Some((rope.clone(), doc.revision)),
+                    Some((rope.clone(), doc.revision, doc.text_encoding())),
                     doc.highlighter.language(),
                 ),
                 None => {
@@ -436,22 +437,26 @@ fn compare_branch(
     path: &Path,
     (rev, label): (&str, &str),
     (name, right_title): (&str, &str),
-    right_buffer: Option<(Rope, u64)>,
+    right_buffer: Option<(Rope, u64, TextEncoding)>,
     language: &'static winc_syntax::Language,
     indent_heuristic: bool,
 ) -> Result<DiffView, String> {
     let cancel = Cancel::default();
     let old_text = revision_text(git, (root, rev, path), name, &cancel)?
         .ok_or_else(|| t!("git-compare-branch-missing", name = name, branch = label))?;
-    let (new_text, revision) = match right_buffer {
-        Some((rope, revision)) => (rope.to_string(), Some(revision)),
-        None => (worktree_text(path, name)?, None),
+    let (new_text, revision, text_encoding) = match right_buffer {
+        Some((rope, revision, text_encoding)) => (rope.to_string(), Some(revision), text_encoding),
+        None => {
+            let (text, text_encoding) = worktree_text(path, name)?;
+            (text, None, text_encoding)
+        }
     };
     Ok(build_revision_diff(
         root,
         path,
         (rev, label, &old_text),
         (right_title, &new_text, revision),
+        text_encoding,
         language,
         indent_heuristic,
     ))
@@ -464,14 +469,17 @@ fn compare_previous(
     root: &Path,
     path: &Path,
     (name, right_title): (&str, &str),
-    right_buffer: Option<(Rope, u64)>,
+    right_buffer: Option<(Rope, u64, TextEncoding)>,
     language: &'static winc_syntax::Language,
     indent_heuristic: bool,
 ) -> Result<(String, DiffView), String> {
     let cancel = Cancel::default();
-    let (new_text, revision) = match right_buffer {
-        Some((rope, revision)) => (rope.to_string(), Some(revision)),
-        None => (worktree_text(path, name)?, None),
+    let (new_text, revision, text_encoding) = match right_buffer {
+        Some((rope, revision, text_encoding)) => (rope.to_string(), Some(revision), text_encoding),
+        None => {
+            let (text, text_encoding) = worktree_text(path, name)?;
+            (text, None, text_encoding)
+        }
     };
     let head_text = revision_text(git, (root, "HEAD", path), name, &cancel)?
         .ok_or_else(|| t!("git-compare-previous-missing", name = name))?;
@@ -480,6 +488,7 @@ fn compare_previous(
         path,
         ("HEAD", "HEAD", &head_text),
         (right_title, &new_text, revision),
+        text_encoding.clone(),
         language,
         indent_heuristic,
     );
@@ -498,6 +507,7 @@ fn compare_previous(
         path,
         (&prev, &short, &prev_text),
         (right_title, &new_text, revision),
+        text_encoding,
         language,
         indent_heuristic,
     );
@@ -509,19 +519,21 @@ fn build_revision_diff(
     path: &Path,
     (rev, label, old_text): (&str, &str, &str),
     (right_title, new_text, revision): (&str, &str, Option<u64>),
+    right_encoding: TextEncoding,
     language: &'static winc_syntax::Language,
     indent_heuristic: bool,
 ) -> DiffView {
-    let blame = |rev: Option<&str>| BlameSource {
+    let blame = |rev: Option<&str>, text_encoding: Option<TextEncoding>| BlameSource {
         root: root.to_path_buf(),
         path: path.to_path_buf(),
         rev: rev.map(str::to_owned),
+        text_encoding,
     };
-    let old_side =
-        DiffSide::new(label.to_owned(), old_text, None, language).with_blame(blame(Some(rev)));
+    let old_side = DiffSide::new(label.to_owned(), old_text, None, language)
+        .with_blame(blame(Some(rev), None));
     let right_path = revision.map(|_| path.to_path_buf());
     let new_side = DiffSide::new(right_title.to_owned(), new_text, right_path, language)
-        .with_blame(blame(None));
+        .with_blame(blame(None, Some(right_encoding)));
     let mut view = DiffView::new_with(old_side, new_side, indent_heuristic);
     view.source = revision;
     if revision.is_none() {

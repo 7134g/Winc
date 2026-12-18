@@ -1,6 +1,10 @@
 //! 读取历史的测试：日志、提交、追溯、贮藏和版本的解析。
 
+use std::sync::Arc;
+
 use super::*;
+
+use crate::encoding::{Encoding, TextEncoding};
 
 #[test]
 fn log_subject_cannot_forge_a_record() {
@@ -36,6 +40,145 @@ fn blame_tracks_paths_when_the_same_commit_appears_under_two_names() {
         blame.origin(2).unwrap().0.previous,
         Some((parent, "second old.rs".into()))
     );
+}
+
+/// 工作区的换行符写法和提交里的不同（仓库里是 LF，工作区是 CRLF，`core.autocrlf` 为 false）
+/// 时，逐行追溯仍把没改的行算到原提交。
+#[test]
+fn blame_text_ignores_line_ending_style() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let dir = crate::test_util::scratch("blame-line-endings");
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    init_repo(&root);
+    set_identity(&root, "t", "t@t");
+    let sh = |args: &[&str]| {
+        let ok = fixture_command(&root)
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    sh(&["config", "core.autocrlf", "false"]);
+    let lf = root.join("lf.go");
+    let crlf = root.join("crlf.go");
+    std::fs::write(&lf, "package main\nfunc a() {}\n").unwrap();
+    std::fs::write(&crlf, "package main\r\nfunc b() {}\r\n").unwrap();
+    sh(&["add", "."]);
+    sh(&["commit", "-q", "-m", "init"]);
+    let cancel = Cancel::default();
+    let encoding = TextEncoding::new(Encoding::Utf8);
+    let uncommitted = |blame: &Blame| blame.commits.iter().any(|commit| commit.uncommitted);
+
+    // 工作区是 CRLF，提交里是 LF。
+    let blame = git
+        .blame_text(
+            &root,
+            &lf,
+            "package main\r\nfunc a() {}\r\n",
+            &encoding,
+            &cancel,
+        )
+        .unwrap();
+    assert!(!uncommitted(&blame), "CRLF 的文字应追溯到提交");
+    // 提交里是 CRLF，文字是 LF。
+    let blame = git
+        .blame_text(
+            &root,
+            &crlf,
+            "package main\nfunc b() {}\n",
+            &encoding,
+            &cancel,
+        )
+        .unwrap();
+    assert!(!uncommitted(&blame), "LF 的文字应追溯到提交");
+    let _ = remove_repo(&dir);
+}
+
+/// 逐行追溯按文件编码还原编辑器文字：GBK、UTF-16、按 Unicode 转义显示的 `.properties`，
+/// 以及编码表示不了的新行都不影响其余行的追溯。
+#[test]
+fn blame_text_restores_file_encoding_and_unicode_escapes() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let dir = crate::test_util::scratch("blame-encodings");
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    init_repo(&root);
+    set_identity(&root, "t", "t@t");
+    let sh = |args: &[&str]| {
+        let ok = fixture_command(&root)
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    let gbk = root.join("gbk.txt");
+    let (gbk_bytes, _, _) = encoding_rs::GBK.encode("中文\n第二行\n");
+    std::fs::write(&gbk, gbk_bytes.as_ref()).unwrap();
+    let u16_path = root.join("u16.txt");
+    let mut u16_bytes = vec![0xFF, 0xFE];
+    for unit in "中文\r\n第二行\r\n".encode_utf16() {
+        u16_bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    std::fs::write(&u16_path, &u16_bytes).unwrap();
+    let props = root.join("zh.properties");
+    let raw = "a=你\rb=\\u597D\rc=世\r";
+    std::fs::write(&props, raw.as_bytes()).unwrap();
+    let big5 = root.join("big5.txt");
+    let (big5_bytes, _, _) = encoding_rs::BIG5.encode("繁體中文\n");
+    std::fs::write(&big5, big5_bytes.as_ref()).unwrap();
+    sh(&["add", "."]);
+    sh(&["commit", "-q", "-m", "init"]);
+    let cancel = Cancel::default();
+    let uncommitted = |blame: &Blame| blame.commits.iter().any(|commit| commit.uncommitted);
+
+    let (text, encoding) = crate::encoding::decode_unknown(&gbk_bytes);
+    let blame = git
+        .blame_text(&root, &gbk, &text, &TextEncoding::new(encoding), &cancel)
+        .unwrap();
+    assert!(!uncommitted(&blame), "GBK 文件应按原编码追溯");
+
+    let (text, encoding) = crate::encoding::decode_unknown(&u16_bytes);
+    assert_eq!(text, "中文\r\n第二行\r\n");
+    let blame = git
+        .blame_text(
+            &root,
+            &u16_path,
+            &text,
+            &TextEncoding::new(encoding),
+            &cancel,
+        )
+        .unwrap();
+    assert!(!uncommitted(&blame), "UTF-16 文件应按原编码追溯");
+
+    let (shown, encoding, origin) =
+        crate::encoding::unicode_escapes_view(raw, Encoding::Utf8, None).unwrap();
+    let text_encoding = TextEncoding::with_origin(encoding, Some(Arc::new(origin)));
+    let blame = git
+        .blame_text(&root, &props, &shown, &text_encoding, &cancel)
+        .unwrap();
+    assert!(!uncommitted(&blame), "Unicode 转义的行应按原来的写法追溯");
+
+    // Big5 表示不了新输入的 emoji：只有这一行算作未提交，原来的行仍追溯到提交。
+    let blame = git
+        .blame_text(
+            &root,
+            &big5,
+            "繁體中文\n😀\n",
+            &TextEncoding::new(Encoding::Legacy(encoding_rs::BIG5)),
+            &cancel,
+        )
+        .unwrap();
+    let line = blame.lines[0] as usize;
+    assert!(!blame.commits[line].uncommitted);
+    assert!(uncommitted(&blame));
+    let _ = remove_repo(&dir);
 }
 
 #[cfg(unix)]

@@ -44,7 +44,7 @@ use winc_editor::encoding::{decode_known, decode_unknown};
 use winc_editor::format::Cancel;
 use winc_editor::git::{self, Branch, Change, Git, Stash, Status, Unavailable, Worktree};
 use winc_editor::shell::Shell;
-use winc_editor::{DocumentId, Encoding, LARGE_FILE, looks_binary};
+use winc_editor::{DocumentId, LARGE_FILE, looks_binary};
 use winc_i18n::t;
 
 use super::diff::worktree_title;
