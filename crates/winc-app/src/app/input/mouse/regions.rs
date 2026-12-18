@@ -702,19 +702,25 @@ impl App {
             return;
         };
 
-        let count = self.click_count(x, y);
-
         // `⌘` 单击打开链接或转到定义，其他平台上为 `Ctrl` 单击。
         let jump = if cfg!(target_os = "macos") {
             self.pointer.modifiers.super_key()
         } else {
             self.pointer.modifiers.control_key()
         };
+        // 跳转不参与连击：先普通点一下再按住修饰键点同处，或连续快速点击，都仍按单击跳转。
+        let jumping = jump && !l.gutter.contains(x, y);
+        let count = if jumping {
+            self.pointer.last_click = None;
+            1
+        } else {
+            self.click_count(x, y)
+        };
         // 内联提示：`⌘` 单击转到提示所指的位置，双击把提示写进代码。
         if !l.gutter.contains(x, y) && self.click_lsp_inlay((x, y), jump, count) {
             return;
         }
-        if jump && count == 1 && !l.gutter.contains(x, y) {
+        if jumping {
             self.select(pos, pos);
             // 链接先于名字：不在链接上时转到定义。
             if !self.open_link_at_caret() {
