@@ -29,6 +29,8 @@ struct Spot {
     line: usize,
     /// 列号（从 0 起）。
     col: usize,
+    /// 文档尚未读取完成时记下的占位位置；读好后的真实位置直接覆盖它，不另加一项。
+    pending: bool,
 }
 
 /// 后退、前进使用的位置历史。
@@ -99,6 +101,12 @@ impl Navigation {
             self.current = 0;
             return;
         };
+        if current.pending && current.id == here.id {
+            // 读好并跳到真实位置后覆盖占位项；待执行的跳转已落到这个位置，不再另记一次跳转。
+            self.forced = false;
+            self.spots[self.current] = here;
+            return;
+        }
         let moved = (current.line, current.col) != (here.line, here.col);
         let forced = std::mem::take(&mut self.forced) && moved;
         let jumped =
@@ -124,11 +132,22 @@ impl App {
             return;
         };
         let key = (doc.id, doc.selection.head, doc.revision);
+        let pending = doc.is_pending();
         let nav = &self.jumps.navigation;
         // 当前项仍是该文档、路径也没变（另存为不改版本号）：记下的就是现在的位置。
         let current = nav.spots.get(nav.current);
         if nav.last == Some(key) && current.is_some_and(|s| s.id == doc.id && s.path == doc.path) {
             // 光标没有移动：已标记的跳转没有发生。
+            self.jumps.navigation.forced = false;
+            return;
+        }
+        // 当前项就是这个尚未读好的文档，或它读好后的跳转还没执行：读取中的空光标和跳转前的
+        // 临时位置都不是真实位置，保留已记下的位置。
+        let waiting_jump = self.disk.loads.then.iter().any(|(id, _)| *id == doc.id);
+        if current.is_some_and(|s| s.id == doc.id)
+            && (pending || (waiting_jump && current.is_some_and(|s| s.pending)))
+        {
+            self.jumps.navigation.last = Some(key);
             self.jumps.navigation.forced = false;
             return;
         }
@@ -139,6 +158,7 @@ impl App {
             path: doc.path.clone(),
             line,
             col,
+            pending,
         };
         let revision = doc.revision;
         self.jumps.navigation.observe(here, revision);
