@@ -1,10 +1,10 @@
 //! 逐行追溯（`git blame`）：在行号栏左侧增加一栏，显示每一行最后一次修改的作者与时间。
 //!
 //! 按文档开关（命令「Git：逐行追溯」、编辑区右键菜单）；差异标签中一个开关同时开关两侧，见 `diff`
-//! 子模块。开启后在后台运行 `git blame --porcelain --contents -`，将编辑器中的内容（含未保存的
-//! 修改）交给 `git`，使行号与编辑器一致，已修改但未提交的行记为「未提交」。输入时不每次运行 `git`，
-//! 停止输入 [`BLAME_IDLE`] 后或保存后在后台重新计算。该栏由 `view/editor.rs` 在行号栏中绘制。当前行
-//! 追溯（`git.inlineBlame`）用同一份结果，在光标所在行的末尾写出一行说明。
+//! 子模块。开启后在后台运行 `git blame --porcelain --contents -`，将编辑器中的内容按文件编码还原
+//! （含未保存的修改）交给 `git`，使行号与编辑器一致，已修改但未提交的行记为「未提交」。输入时不
+//! 每次运行 `git`，停止输入 [`BLAME_IDLE`] 后或保存后在后台重新计算。该栏由 `view/editor.rs` 在
+//! 行号栏中绘制。当前行追溯（`git.inlineBlame`）用同一份结果，在光标所在行的末尾写出一行说明。
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -446,6 +446,8 @@ impl App {
         }
         self.git.blame.due.remove(&key);
         self.git.blame.computing.insert(key, revision);
+        // 文档按当前编码还原成文件字节，Unicode 转义的文件还要沿用未修改行原来的写法。
+        let encoding = source.text_encoding.clone().unwrap_or_default();
         let sender = self.git.blame.results.0.clone();
         self.spawn_git(UserEvent::GitBlame, move |tool| {
             let cancel = Cancel::default();
@@ -453,7 +455,9 @@ impl App {
             let (root, path) = (&root, &path);
             let result = match (tool, &source.rev) {
                 (Ok(git), Some(rev)) => git.blame_revision(root, path, rev, &cancel),
-                (Ok(git), None) => git.blame(root, path, rope.to_string().into_bytes(), &cancel),
+                (Ok(git), None) => {
+                    git.blame_text(root, path, &rope.to_string(), &encoding, &cancel)
+                }
                 (Err(e), _) => Err(unusable(&e)),
             };
             let _ = sender.send(Computed {
@@ -490,13 +494,17 @@ impl App {
                         root: source.root.clone(),
                         path: source.path.clone(),
                         rev: Some(source.rev.clone()),
+                        text_encoding: None,
                     });
                 }
+                let doc = self.editor.document(id)?;
+                let text_encoding = doc.text_encoding();
                 let (root, path) = self.blame_path(id)?;
                 Some(BlameSource {
                     root,
                     path,
                     rev: None,
+                    text_encoding: Some(text_encoding),
                 })
             }
             BlameKey::Side(..) | BlameKey::Section(..) => Some(self.blame_side(key)?.2.clone()),

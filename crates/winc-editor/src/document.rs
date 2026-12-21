@@ -914,6 +914,11 @@ impl Document {
         &self.text
     }
 
+    /// 按当前编码还原文档文字所需的信息（含 Unicode 转义原来的写法），可在后台线程使用。
+    pub fn text_encoding(&self) -> charset::TextEncoding {
+        charset::TextEncoding::with_origin(self.encoding, self.escape_origin.clone())
+    }
+
     /// 是否按大文件方式打开（原文留在磁盘上）。
     pub fn is_large(&self) -> bool {
         self.text.is_large()

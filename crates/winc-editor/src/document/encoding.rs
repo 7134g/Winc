@@ -3,7 +3,57 @@
 
 pub use winc_search::text::*;
 
+use std::sync::Arc;
+
 use winc_i18n::t;
+
+/// 按原编码把编辑器中的文字还原成文件字节所需的编码信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextEncoding {
+    encoding: Encoding,
+    /// 按 Unicode 转义保存时各行原来的写法；其他编码为 `None`。
+    origin: Option<Arc<EscapeOrigin>>,
+}
+
+impl Default for TextEncoding {
+    fn default() -> Self {
+        Self::new(Encoding::Utf8)
+    }
+}
+
+impl TextEncoding {
+    /// 返回按 `encoding` 还原文字所需的信息，不保留 Unicode 转义原来的写法。
+    pub fn new(encoding: Encoding) -> Self {
+        Self {
+            encoding,
+            origin: None,
+        }
+    }
+
+    /// 返回按 `encoding` 和 `origin` 还原文字所需的信息。
+    pub(crate) fn with_origin(encoding: Encoding, origin: Option<Arc<EscapeOrigin>>) -> Self {
+        Self { encoding, origin }
+    }
+
+    /// 文件编码。
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
+    /// 是否是不带 BOM 的 UTF-8。
+    pub fn is_utf8(&self) -> bool {
+        self.encoding == Encoding::Utf8
+    }
+
+    /// 按该编码把 `text` 编码为写入文件时的字节（含 BOM）。
+    ///
+    /// # Errors
+    ///
+    /// 编码表示不了 `text` 中的某个字符时，返回第一个这样的字符。
+    pub fn encode(&self, text: &str) -> Result<Vec<u8>, char> {
+        encode_with(text, self.encoding, self.origin.as_deref())
+    }
+}
 
 /// 大文件能用来重新打开和保存的编码：按字符编码分块解码、写出。Unicode 转义要把整篇文本
 /// 读入内存转换，大文件不支持。

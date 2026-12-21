@@ -2,6 +2,8 @@
 //!
 //! 这些函数运行 `git` 或读取磁盘，都在后台线程调用。
 
+use winc_editor::Encoding;
+use winc_editor::encoding::TextEncoding;
 use winc_editor::git::VersionContent;
 
 use super::*;
@@ -89,25 +91,33 @@ pub(in crate::app) fn revision_text(
     let bytes = git
         .content_at(root, rev, path, cancel)
         .map_err(|e| t!("git-read-file-failed", name = name, error = e))?;
-    bytes.map(|b| checked_text(&b, name)).transpose()
+    bytes
+        .map(|b| checked_text(&b, name).map(|(text, _)| text))
+        .transpose()
 }
 
-/// 读取工作区中的文件 `path` 的文字；限制同 [`revision_text`]。读取磁盘，应在后台线程调用。
-pub(in crate::app) fn worktree_text(path: &Path, name: &str) -> Result<String, String> {
+/// 读取工作区中的文件 `path` 的文字和编码；限制同 [`revision_text`]。读取磁盘，应在后台线程
+/// 调用。
+pub(in crate::app) fn worktree_text(
+    path: &Path,
+    name: &str,
+) -> Result<(String, TextEncoding), String> {
     let bytes = winc_backend::fs::read(path)
         .map_err(|e| t!("git-read-file-failed", name = name, error = e.to_string()))?;
-    checked_text(&bytes, name)
+    let (text, encoding) = checked_text(&bytes, name)?;
+    Ok((text, TextEncoding::new(encoding)))
 }
 
-/// 把文件内容 `bytes` 解码为文字；超过 [`LARGE_FILE`] 或是二进制内容时返回说明原因的文字。
-fn checked_text(bytes: &[u8], name: &str) -> Result<String, String> {
+/// 把文件内容 `bytes` 解码为文字和识别出的编码；超过 [`LARGE_FILE`] 或是二进制内容时返回说明
+/// 原因的文字。
+fn checked_text(bytes: &[u8], name: &str) -> Result<(String, Encoding), String> {
     if bytes.len() as u64 > LARGE_FILE {
         return Err(t!("git-diff-too-large", name = name));
     }
     if looks_binary(bytes) {
         return Err(t!("git-diff-binary", name = name));
     }
-    Ok(decode_unknown(bytes).0)
+    Ok(decode_unknown(bytes))
 }
 
 /// 在后台准备一个文件在两个版本之间的差异，见 [`commit_diffs`]。
@@ -200,7 +210,7 @@ fn stored_text(content: VersionContent, name: &str) -> Result<Option<String>, St
     match content {
         VersionContent::Absent => Ok(None),
         VersionContent::TooLarge(_) => Err(t!("git-diff-too-large", name = name)),
-        VersionContent::Bytes(bytes) => checked_text(&bytes, name).map(Some),
+        VersionContent::Bytes(bytes) => checked_text(&bytes, name).map(|(text, _)| Some(text)),
     }
 }
 
@@ -224,6 +234,7 @@ fn revisions_view(
         root: root.to_path_buf(),
         path: path.to_path_buf(),
         rev: Some(rev.to_owned()),
+        text_encoding: None,
     };
     let mut old_side = DiffSide::new(
         side_title(old, old_text.is_some()),
@@ -261,22 +272,24 @@ pub(super) fn local_diff(
 ) -> Result<DiffView, String> {
     let name = winc_editor::display_name(path).into_owned();
     let old = revision_text(git, (root, rev, path), &name, &Cancel::default())?;
-    let new = worktree_text(path, &name)?;
+    let (new, encoding) = worktree_text(path, &name)?;
     let language = winc_syntax::detect(&name);
     let old_title = match old {
         Some(_) => short(rev).to_owned(),
         None => t!("git-diff-side-commit-missing", commit = short(rev)),
     };
-    let blame = |rev: Option<&str>| BlameSource {
+    let blame = |rev: Option<&str>, text_encoding: Option<TextEncoding>| BlameSource {
         root: root.to_path_buf(),
         path: path.to_path_buf(),
         rev: rev.map(str::to_owned),
+        text_encoding,
     };
     let mut view = DiffView::new_with(
         DiffSide::new(old_title, old.as_deref().unwrap_or(""), None, language)
             .with_missing(old.is_none())
-            .with_blame(blame(Some(rev))),
-        DiffSide::new(t!("git-diff-side-worktree"), &new, None, language).with_blame(blame(None)),
+            .with_blame(blame(Some(rev), None)),
+        DiffSide::new(t!("git-diff-side-worktree"), &new, None, language)
+            .with_blame(blame(None, Some(encoding))),
         indent_heuristic,
     );
     view.snapshot_path = Some(path.to_path_buf());
