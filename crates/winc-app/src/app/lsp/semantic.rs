@@ -13,7 +13,7 @@ use ropey::Rope;
 use winc_core::text::MAX_LINE_CHARS;
 use winc_editor::ByteEdit;
 use winc_lsp::{InteractiveRequest, Position, Request, SemanticTokens};
-use winc_syntax::Token;
+use winc_syntax::{Token, TokenKind};
 
 #[cfg(test)]
 use decode::{base_token_kind, decode_fresh};
@@ -21,8 +21,6 @@ use decode::{base_token_kind, decode_fresh};
 use languages::Modifiers;
 #[cfg(test)]
 use winc_lsp::{PositionEncoding, SemanticOptions};
-#[cfg(test)]
-use winc_syntax::TokenKind;
 
 use super::features::{Feature, Lane};
 use super::*;
@@ -531,7 +529,7 @@ fn merge(
 ) {
     merged.clear();
     let mut lexer = tokens.drain(..).peekable();
-    for item in semantic {
+    'items: for item in semantic {
         let mut item = item.token;
         item.start = item.start.saturating_sub(from);
         item.end = item.end.saturating_sub(from).min(len);
@@ -539,6 +537,14 @@ fn merge(
             continue;
         }
         while let Some(token) = lexer.peek_mut().filter(|token| token.start < item.end) {
+            // 导入路径等字符串里的语义命名空间标记不覆盖词法字符串颜色。
+            if item.kind == TokenKind::Namespace
+                && token.kind == TokenKind::String
+                && token.start <= item.start
+                && item.end <= token.end
+            {
+                continue 'items;
+            }
             if token.start < item.start {
                 merged.push(Token {
                     end: token.end.min(item.start),
@@ -555,6 +561,35 @@ fn merge(
     }
     merged.extend(lexer);
     std::mem::swap(tokens, merged);
+}
+
+/// 语义命名空间标记落在导入路径字符串内时，保留词法字符串着色。
+#[cfg(test)]
+#[test]
+fn namespace_semantic_token_inside_string_keeps_lexical_string() {
+    let mut tokens = vec![Token {
+        start: 0,
+        end: 23,
+        kind: TokenKind::String,
+    }];
+    let mut merged = Vec::new();
+    let row = [LineToken {
+        line: 0,
+        token: Token {
+            start: 16,
+            end: 22,
+            kind: TokenKind::Namespace,
+        },
+    }];
+    overlay(&mut tokens, &mut merged, &row, 0, 23);
+    assert_eq!(
+        tokens,
+        [Token {
+            start: 0,
+            end: 23,
+            kind: TokenKind::String,
+        }]
+    );
 }
 
 /// 回归：行号超出当前文本的标记（结果已经过时）略去，此前的照常解码，不因行号越界而崩溃。
