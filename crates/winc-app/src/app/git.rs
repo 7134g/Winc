@@ -26,6 +26,7 @@ mod repo_list;
 mod repository;
 pub(super) mod rewrite;
 mod stepping;
+pub(crate) mod tree;
 mod tree_marks;
 mod web;
 pub(crate) mod worktree;

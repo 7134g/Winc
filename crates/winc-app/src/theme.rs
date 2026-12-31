@@ -844,18 +844,24 @@ impl Default for ViewFonts {
 }
 
 // 区域尺寸（逻辑像素）：按三档字号下的界面比例调参得出。
-/// 顶栏高度：红绿灯、侧栏开关和标签都在这一行，位于两张卡片的顶部。
+/// 顶栏（全局标题栏）高度：项目、分支和窗口按钮都在这一行。
 pub const TOP_BAR: f32 = 40.0;
-/// 窗口边缘到侧栏、编辑区两张卡片的留白；卡片底边贴着状态栏，下方不留。
+/// 窗口边缘到卡片的留白；卡片底边贴着状态栏，下方不留。
 pub const ISLAND_MARGIN: f32 = 6.0;
-/// 侧栏卡片与编辑区卡片之间的间距，拖动调整侧栏宽度的分隔条就在这里。
+/// 卡片之间的间距，也用于顶栏到下一行卡片之间的留白。
 pub const ISLAND_GAP: f32 = 6.0;
-/// 顶栏下边缘的纵坐标：卡片上方的留白加顶栏高度。
-pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
+/// 全局顶栏下边缘的纵坐标。
+pub const TITLE_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
+/// 全局顶栏下方、侧栏标题和编辑器标签所在行的上沿。
+pub const WORKSPACE_TOP: f32 = TITLE_BAR_END + ISLAND_GAP;
+/// 全局顶栏和标签行下方的内容起点：侧栏内容与编辑区都从这里开始。
+pub const TOP_BAR_END: f32 = WORKSPACE_TOP + TOP_BAR;
+/// 左侧竖向工具窗栏的宽度。
+pub const RAIL_W: f32 = 40.0;
 /// 状态栏高度。
 pub const STATUS_HEIGHT: f32 = 26.0;
-/// 侧栏第二行（项目、分支和当前视图的工具）的高度。
-pub const SIDEBAR_HEADER: f32 = 32.0;
+/// 侧栏标题行（Project / Search / Commit）的高度，与编辑器标签行同高。
+pub const SIDEBAR_HEADER: f32 = TOP_BAR;
 /// 侧栏里上下相邻两块（第二行的按钮、输入框、「提交」按钮）之间看得见的间距，各个视图统一。
 pub const SIDEBAR_GAP: f32 = 8.0;
 /// 第二行下面第一块的纵向偏移（相对第二行下沿）：第二行里的按钮都是 `BUTTON_SMALL` 高、上下

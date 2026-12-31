@@ -32,6 +32,8 @@ pub enum GitAnchor {
     Branch,
     /// 提交视图的位置行下方。
     Location,
+    /// 全局顶栏的分支按钮下方。
+    Title,
     /// 状态栏的分支名上方：侧栏收起、看着文件视图时也能切换分支和同步。
     Status,
     /// Git 日志的分支筛选按钮下方。
@@ -635,6 +637,23 @@ impl App {
             self.layout.picker = Rect::new(x, y, w, h);
             return;
         }
+        if self.overlays.picker.anchor == GitAnchor::Title {
+            // 从全局顶栏的分支按钮往下展开。
+            let row = self.hits.branch;
+            if row.w <= 0.0 {
+                return;
+            }
+            let y = row.bottom() + GIT_PICKER_GAP;
+            let room = (window.bottom() - 16.0 - y).max(0.0);
+            let w = row
+                .w
+                .clamp(GIT_PICKER_WIDTH.0, GIT_PICKER_WIDTH.1)
+                .min(most);
+            let h = height(chrome + list(room));
+            let x = row.x.min(window.right() - 8.0 - w).max(8.0);
+            self.layout.picker = Rect::new(x, y, w, h);
+            return;
+        }
         if self.overlays.picker.anchor == GitAnchor::Status {
             // 从状态栏往上展开：底边贴着分支名的上沿，右边和它对齐，放不下时往左挪。
             let Some(&(item, _)) =
@@ -849,6 +868,9 @@ impl App {
     /// 命令「Git：切换分支…」：提交视图开着时从分支行展开分支选择器，否则从状态栏的分支名；状态栏
     /// 也保存时先打开提交视图。
     pub(in crate::app) fn switch_branch_from_command(&mut self) {
+        if self.hits.branch.w > 0.0 {
+            return self.open_branch_picker(GitAnchor::Title);
+        }
         if self.commit_shown() {
             return self.open_branch_picker(GitAnchor::Branch);
         }
@@ -877,6 +899,7 @@ impl App {
         if anchor != GitAnchor::Compare {
             self.overlays.picker.compare_file = None;
         }
+        self.overlays.picker.branch_op = None;
         self.overlays.picker.anchor = anchor;
         if anchor == GitAnchor::FormBase {
             self.overlays.picker.form_branch_folders.clear();
@@ -915,8 +938,10 @@ impl App {
             )
         };
         // 当前分支与自己比较没有结果；与单个文件比较时可以看出尚未提交的改动，照常选中。
-        let skips_current = self.picker_compares_branch()
-            && (self.overlays.picker.compare_file.as_ref()).is_none_or(|(root, path)| root == path);
+        let skips_current = (self.picker_compares_branch()
+            && (self.overlays.picker.compare_file.as_ref())
+                .is_none_or(|(root, path)| root == path))
+            || self.overlays.picker.branch_op.is_some();
         let current = if !plain || skips_current {
             None
         } else if self.picker_chooses_form_base() {
@@ -1109,11 +1134,59 @@ impl App {
         next.unwrap_or(at)
     }
 
+    /// 打开分支选择器，选择分支或标签后执行 `op`（合并、变基）。
+    pub(in crate::app) fn open_branch_picker_for(&mut self, op: crate::app::git::branch::BranchOp) {
+        self.open_branch_picker(GitAnchor::Title);
+        self.overlays.picker.branch_op = Some(op);
+        self.picker_refresh();
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 确认选中的行。
     pub(in crate::app) fn branch_picker_accept(&mut self) {
         let row = (self.overlays.picker.branch_rows.as_ref())
             .and_then(|rows| rows.get(self.overlays.picker.selected))
             .cloned();
+        if let Some(op) = self.overlays.picker.branch_op {
+            match &row {
+                Some(BranchRow::Branch { index, .. }) => {
+                    if let Some(branch) = self.git.branches.get(*index).cloned()
+                        && !branch.current
+                    {
+                        self.close_picker();
+                        self.run_branch_op(op, branch);
+                    }
+                    return;
+                }
+                Some(BranchRow::Tag(index)) => {
+                    if let Some(tag) = self.git.tags.get(*index).cloned() {
+                        self.close_picker();
+                        match op {
+                            crate::app::git::branch::BranchOp::Merge => self.git_merge_branch(tag),
+                            crate::app::git::branch::BranchOp::Rebase => {
+                                let name = tag;
+                                self.git_operate(
+                                    t!("git-op-rebase-onto", name = name.as_str()),
+                                    move |git, root| {
+                                        git.operate(root, &["rebase", "--end-of-options", &name])
+                                    },
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
+                Some(
+                    BranchRow::Locals { .. }
+                    | BranchRow::Remotes { .. }
+                    | BranchRow::Tags { .. }
+                    | BranchRow::Folder { .. },
+                ) => {}
+                _ => return,
+            }
+        }
         if self.picker_chooses_form_base() {
             let chosen = match &row {
                 Some(BranchRow::CurrentHead(_)) => Some(None),

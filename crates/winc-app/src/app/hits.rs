@@ -117,6 +117,10 @@ pub struct Hits {
     pub(crate) conflict_card: Option<(Rect, Vec<(Rect, ConflictAction)>)>,
     /// 侧栏标题行项目名的可点击区域，绘制时填入。
     pub(crate) project: Rect,
+    /// 全局顶栏中分支按钮的可点击区域，绘制时填入。
+    pub(crate) branch: Rect,
+    /// 当前侧栏面板标题（Project / Commit / Search）的范围；工具栏不压到它上面。
+    pub(crate) panel_title: Rect,
     /// 差异标签中的可点击区域（标题栏按钮、折叠的行），绘制时更新。
     pub(crate) diff: Vec<(Rect, DiffTarget)>,
     /// 状态栏右侧各可点击项的区域。
@@ -142,6 +146,8 @@ pub struct Hits {
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。
     pub(crate) outline: Vec<(Rect, OutlineTarget)>,
+    /// 底部统一工具窗页签行中的页签，绘制时更新。
+    pub(crate) bottom_tabs: Vec<(Rect, crate::layout::BottomTab)>,
     /// 可点击的区域，绘制时更新。
     pub(crate) log: Vec<(Rect, crate::app::git::log::LogTarget)>,
     /// Git 面板标题行中可点击的区域（日志的标签和按钮），绘制时更新。
@@ -261,6 +267,8 @@ impl Hits {
             search_open_folder,
             conflict_card,
             project,
+            branch,
+            panel_title,
             diff,
             status,
             plugin_status,
@@ -273,6 +281,7 @@ impl Hits {
             picker_parts,
             tabs,
             outline,
+            bottom_tabs,
             log,
             git_panel,
             merge,
@@ -341,6 +350,8 @@ impl Hits {
         *search_open_folder = None;
         *conflict_card = None;
         *project = Rect::default();
+        *branch = Rect::default();
+        *panel_title = Rect::default();
         diff.clear();
         status.clear();
         plugin_status.clear();
@@ -353,6 +364,7 @@ impl Hits {
         picker_parts.clear();
         tabs.clear();
         outline.clear();
+        bottom_tabs.clear();
         log.clear();
         git_panel.clear();
         merge.clear();

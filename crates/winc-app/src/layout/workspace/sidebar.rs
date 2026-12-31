@@ -169,6 +169,51 @@ pub fn set_traffic_lights_end(end: f32) -> bool {
 /// 总是有的两个侧栏视图。
 pub const BASE_VIEWS: [SidebarView; 2] = [SidebarView::Files, SidebarView::Search];
 
+/// 底部统一工具窗的页签。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BottomTab {
+    /// Git 日志。
+    #[default]
+    Git,
+    /// 终端。
+    Terminal,
+}
+
+impl BottomTab {
+    /// 返回页签上的文字。
+    pub fn label(self) -> String {
+        match self {
+            BottomTab::Git => t!("workspace-rail-git").to_owned(),
+            BottomTab::Terminal => t!("workspace-rail-terminal").to_owned(),
+        }
+    }
+}
+
+/// 左侧竖向工具窗栏上的入口。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailTool {
+    /// 左侧的侧栏视图（Project / Search / Commit）。
+    View(SidebarView),
+    /// 底部终端面板。
+    Terminal,
+    /// 底部 Git 日志面板。
+    Git,
+}
+
+impl RailTool {
+    /// 返回悬停提示文字。
+    pub fn label(self) -> String {
+        match self {
+            RailTool::View(view) => view.label(),
+            RailTool::Terminal => with_key(
+                t!("workspace-rail-terminal"),
+                Some(Action::ToggleTerminalPanel),
+            ),
+            RailTool::Git => with_key(t!("workspace-rail-git"), Some(Action::GitShowLog)),
+        }
+    }
+}
+
 /// 返回窗口左端窗口按钮右侧第一个按钮的左边缘：侧栏收起时是侧栏开关，展开时是侧栏顶部的「文件」
 /// 切换。
 ///
@@ -187,56 +232,17 @@ pub(in crate::layout) fn first_button_x(icon_width: f32, left_end: f32) -> f32 {
     }
 }
 
-/// 本窗口侧栏的最小宽度，`left_end` 同 [`first_button_x`]。
+/// 本窗口侧栏内容的最小宽度，`left_end` 同 [`first_button_x`]。
 ///
-/// 保证放下顶栏左端的窗口按钮（含 macOS 红绿灯）、侧栏开关和三段视图切换（见 [`view_tabs`]）
-/// 并留出余量，同时不低于 [`MIN_PANEL_WIDTH`]。
-pub fn min_panel_width(left_end: f32) -> f32 {
-    let toggle = first_button_x(icons::SIDEBAR_WIDTH, left_end) + BUTTON;
-    let track = 3.0 * SEGMENT_W + 2.0 * SEGMENT_SPACING + 4.0;
-    let needed = toggle + SEGMENT_GAP + track + 8.0 + ISLAND_GAP / 2.0 + 3.0;
-    needed.ceil().max(MIN_PANEL_WIDTH)
+/// 侧栏开关和视图切换都在全局顶栏和左侧工具窗栏上，不再挤占侧栏宽度；保持基础最小宽度。
+pub fn min_panel_width(_left_end: f32) -> f32 {
+    MIN_PANEL_WIDTH
 }
 
-/// 视图切换（分段控件）里一段的宽度（逻辑像素）：图标左右宽松，段与段之间隔
-/// [`SEGMENT_SPACING`]，外面的底槽每边再宽 2。
-pub const SEGMENT_W: f32 = 28.0;
-/// 视图切换里一段的高度（逻辑像素）：22 高的横条，图标上下各留 4。
-pub const SEGMENT_H: f32 = 22.0;
-/// 分段控件里相邻两段之间的缝：选中一段凸起时与旁边一段分开，不贴在一起。
+/// 本窗口侧栏内容允许的最大宽度：给编辑区至少留 320 像素，并扣除左侧工具窗栏和间距。
+pub fn max_panel_width(window_width: f32) -> f32 {
+    window_width - 320.0 - (RAIL_W + ISLAND_GAP)
+}
+
+/// 分段控件里相邻两段之间的缝：选中一段与旁边一段分开，不贴在一起。
 pub const SEGMENT_SPACING: f32 = 2.0;
-/// 视图切换和侧栏开关之间至少隔多远（侧栏最窄时）。
-pub const SEGMENT_GAP: f32 = 6.0;
-
-/// 返回顶栏里视图切换（「文件」「搜索」以及模块提供的视图）每一段的位置，顺序同 `views`：
-/// 分段控件靠侧栏 `sidebar` 的右端（离右边 8 像素，与第二行右端的按钮对齐），侧栏窄到挨着
-/// 侧栏开关 `toggle` 时停在开关右边 [`SEGMENT_GAP`] 处，与开关垂直居中对齐。
-///
-/// 每一段带一个显示比例（0–1），平时是 1：模块的视图出现、消失途中，对应的一段和前面的缝
-/// 按比例变窄，底槽跟着伸缩，整个控件仍靠右；超出侧栏的部分由调用方裁掉。
-pub fn view_tabs(
-    toggle: Rect,
-    sidebar: Rect,
-    views: &[(SidebarView, f32)],
-) -> Vec<(Rect, SidebarView)> {
-    // 每段前面的缝；第一段前面没有。
-    let gap = |i: usize| if i == 0 { 0.0 } else { SEGMENT_SPACING };
-    let widths = views
-        .iter()
-        .enumerate()
-        .map(|(i, v)| (SEGMENT_W + gap(i)) * v.1);
-    let track_w = widths.sum::<f32>() + 4.0;
-    let left = (sidebar.right() - 8.0 - track_w).max(toggle.right() + SEGMENT_GAP) + 2.0;
-    let y = toggle.y + (toggle.h - SEGMENT_H) / 2.0;
-    let mut x = left;
-    views
-        .iter()
-        .enumerate()
-        .map(|(i, &(view, share))| {
-            x += gap(i) * share;
-            let rect = Rect::new(x, y, SEGMENT_W * share, SEGMENT_H);
-            x += rect.w;
-            (rect, view)
-        })
-        .collect()
-}

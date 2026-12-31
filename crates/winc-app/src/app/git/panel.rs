@@ -16,6 +16,8 @@ use crate::theme::{ISLAND_GAP, ISLAND_MARGIN};
 
 /// 面板标题行的高度（逻辑像素）：与终端面板的标题行相同，容纳 24 像素高的按钮。
 pub(crate) const PANEL_HEADER: f32 = 32.0;
+/// 底部统一工具窗页签行的高度（逻辑像素）。
+pub(crate) const BOTTOM_TABS_H: f32 = 32.0;
 /// 面板默认的高度（逻辑像素）。
 ///
 /// 取自调参：提交列表露出约十二行，详情一栏能显示说明和前几个改动的文件。
@@ -50,6 +52,8 @@ pub enum PanelHit {
 pub(crate) struct GitPanel {
     /// 日志是否放在面板中（面板模式）；否则是编辑区的标签。
     pub(crate) docked: bool,
+    /// 当前显示的是 Git 页签还是终端页签。
+    pub(crate) tab: crate::layout::BottomTab,
     /// 日志经面板标题行或标签栏的按钮移到了与设置（`git.logPlacement`）不同的位置：日志都关闭
     /// 后回到设置的位置（见 [`App::settle_log_placement`]）。
     pub(crate) moved: bool,
@@ -71,6 +75,7 @@ impl Default for GitPanel {
     fn default() -> Self {
         GitPanel {
             docked: true,
+            tab: crate::layout::BottomTab::Git,
             moved: false,
             docs: Vec::new(),
             at: 0,
@@ -227,6 +232,7 @@ impl App {
         }
         self.set_git_panel_open(true);
         let panel = &mut self.git.panel;
+        panel.tab = crate::layout::BottomTab::Git;
         let found =
             (panel.docs.iter()).position(|d| d.log.is_some() && d.title.as_deref() == Some(title));
         if let Some(i) = found {
@@ -244,7 +250,10 @@ impl App {
     /// 面板模式下的「Git：显示日志」：面板没有日志时打开日志；焦点已在面板上时隐藏面板，否则
     /// 显示面板并把焦点放进去。
     pub(in crate::app) fn toggle_git_panel(&mut self) {
-        if self.git.panel.open && self.focus == Focus::GitPanel {
+        if self.git.panel.open
+            && self.focus == Focus::GitPanel
+            && self.git.panel.tab == crate::layout::BottomTab::Git
+        {
             self.hide_git_panel();
             return;
         }
@@ -252,6 +261,7 @@ impl App {
             self.git_show_log();
             return;
         }
+        self.git.panel.tab = crate::layout::BottomTab::Git;
         self.set_git_panel_open(true);
         self.set_focus(Focus::GitPanel);
         self.relayout();
@@ -289,11 +299,43 @@ impl App {
         if std::mem::take(&mut self.git.panel.full) {
             self.git.panel.motion = None;
         }
+        if self.git.panel.tab == crate::layout::BottomTab::Git && self.bottom_terminal_active() {
+            self.git.panel.tab = crate::layout::BottomTab::Terminal;
+        }
         if matches!(
             self.focus,
             Focus::GitPanel | Focus::LogFilter | Focus::LogBranchSearch
         ) {
             self.set_focus(Focus::Editor);
+        }
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 底部停靠的终端是否正开着并有内容。
+    fn bottom_terminal_active(&self) -> bool {
+        let dock = self.bottom_terminal_dock();
+        let state = self.terminal.dock(dock);
+        state.open && (self.terminal.dock_has_tabs(dock) || self.has_aux_tabs_in(dock))
+    }
+
+    /// 点击底部统一工具窗上的 `Git` 或 `Terminal` 页签。
+    pub(in crate::app) fn press_bottom_tab(&mut self, tab: crate::layout::BottomTab) {
+        use crate::layout::BottomTab;
+        match tab {
+            BottomTab::Git => {
+                self.git.panel.tab = BottomTab::Git;
+                if self.git.panel.docs.is_empty() {
+                    self.git_show_log();
+                    return;
+                }
+                self.set_git_panel_open(true);
+                self.git_refresh();
+                self.set_focus(Focus::GitPanel);
+            }
+            BottomTab::Terminal => {
+                self.show_bottom_terminal_tab();
+            }
         }
         self.relayout();
         self.request_redraw();
@@ -349,6 +391,9 @@ impl App {
         self.git.panel.open = false;
         self.git.panel.motion = None;
         self.git.panel.full = false;
+        if self.git.panel.tab == crate::layout::BottomTab::Git && self.bottom_terminal_active() {
+            self.git.panel.tab = crate::layout::BottomTab::Terminal;
+        }
         self.settle_log_placement();
     }
 
@@ -362,6 +407,7 @@ impl App {
             self.sync_log_filter();
             self.follow_panel_history();
         }
+        self.git.panel.tab = crate::layout::BottomTab::Git;
         self.set_focus(Focus::GitPanel);
         self.request_redraw();
     }
@@ -394,6 +440,9 @@ impl App {
             panel.at = at;
         }
         let open = !panel.docs.is_empty();
+        if open {
+            panel.tab = crate::layout::BottomTab::Git;
+        }
         self.set_git_panel_open(open);
         if open && focus {
             self.set_focus(Focus::GitPanel);
@@ -410,11 +459,15 @@ impl App {
         let docs = std::mem::take(&mut self.git.panel.docs);
         self.set_git_panel_open(false);
         // 日志已经移走，面板没有东西可画：不做收起的过渡。
+        let bottom_active = self.bottom_terminal_active();
         let panel = &mut self.git.panel;
         panel.docked = false;
         panel.motion = None;
         panel.full = false;
         panel.at = 0;
+        if panel.tab == crate::layout::BottomTab::Git && bottom_active {
+            panel.tab = crate::layout::BottomTab::Terminal;
+        }
         for doc in docs {
             self.editor.insert_document(doc);
         }
@@ -550,17 +603,29 @@ impl App {
     /// 拖动面板上沿：把面板的高度改为 `wanted`（逻辑像素），限制在最矮和编辑区最少保留的高度
     /// 之间；记录的高度与排出的高度一致。
     pub(in crate::app) fn drag_git_panel(&mut self, wanted: f32) {
-        let panel = self.layout.git_panel;
+        let panel = self.layout.bottom_tool;
         let room = panel.bottom() - self.layout.editor.y - EDITOR_MIN - ISLAND_GAP;
-        let h = wanted.clamp(MIN_HEIGHT, room.max(MIN_HEIGHT));
-        self.git.panel.height = Some(h.round());
+        let min = match self.git.panel.tab {
+            crate::layout::BottomTab::Git => MIN_HEIGHT,
+            crate::layout::BottomTab::Terminal => crate::app::terminal::MIN_HEIGHT,
+        };
+        let h = wanted.clamp(min, room.max(min)).round();
+        match self.git.panel.tab {
+            crate::layout::BottomTab::Git => self.git.panel.height = Some(h),
+            crate::layout::BottomTab::Terminal => self.terminal.height = h,
+        }
         self.relayout();
         self.request_redraw();
     }
 
     /// 恢复面板的默认高度。
     pub(in crate::app) fn reset_git_panel_height(&mut self) {
-        self.git.panel.height = None;
+        match self.git.panel.tab {
+            crate::layout::BottomTab::Git => self.git.panel.height = None,
+            crate::layout::BottomTab::Terminal => {
+                self.terminal.height = crate::app::terminal::DEFAULT_HEIGHT;
+            }
+        }
         self.relayout();
         self.request_redraw();
     }
@@ -571,44 +636,104 @@ impl App {
     ///
     /// 在排好侧栏和编辑区之后、放置终端面板之前调用：终端面板从变矮的编辑区中划出。
     pub(in crate::app) fn place_git_panel(&mut self) {
-        let share = self.git.panel.share();
-        let shown = {
-            let panel = &self.git.panel;
-            panel.docked && share > 0.0 && !panel.docs.is_empty()
+        use crate::layout::BottomTab;
+        if self.git.panel.tab == BottomTab::Terminal {
+            let dock = self.bottom_terminal_dock();
+            let closed = !self.terminal.dock(dock).open && self.dock_shown(dock).0 <= 0.0;
+            let has_logs =
+                self.git.panel.docked && self.git.panel.open && !self.git.panel.docs.is_empty();
+            if closed && has_logs {
+                self.git.panel.tab = BottomTab::Git;
+            }
+        }
+        let tab = self.git.panel.tab;
+        let bottom_dock = self.bottom_terminal_dock();
+        let (shown, share, height, full) = match tab {
+            BottomTab::Git => {
+                let share = self.git.panel.share();
+                let panel = &self.git.panel;
+                let shown = panel.docked && share > 0.0 && !panel.docs.is_empty();
+                (
+                    shown,
+                    share,
+                    panel.height.unwrap_or(DEFAULT_HEIGHT),
+                    panel.full,
+                )
+            }
+            BottomTab::Terminal => {
+                let (share, _) = self.dock_shown(bottom_dock);
+                let shown = share > 0.0;
+                let height = if self.terminal.height > 0.0 {
+                    self.terminal.height
+                } else {
+                    crate::app::terminal::DEFAULT_HEIGHT
+                };
+                // shortcut: 底部终端最大化仍按普通高度显示，只有右侧终端保留铺满编辑区；
+                // 需要底部终端全屏时再接入 terminal 的 grow/fullscreen 动画。
+                (shown, share, height, false)
+            }
         };
-        let full = self.git.panel.full;
-        let height = self.git.panel.height.unwrap_or(DEFAULT_HEIGHT);
         let l = &mut self.layout;
         l.git_panel = Rect::default();
         l.git_divider = Rect::default();
-        if !shown {
+        l.bottom_tool = Rect::default();
+        l.bottom_header = Rect::default();
+        l.bottom_content = Rect::default();
+        if !shown || height <= 0.0 {
             return;
         }
         // 左右与侧栏、编辑区的卡片对齐：窗口两侧各留 `ISLAND_MARGIN`。
         let (left, right) = (ISLAND_MARGIN, l.window.right() - ISLAND_MARGIN);
         let bottom = l.editor.bottom();
-        if full {
-            let top = l.top_bar.bottom();
-            l.git_panel = Rect::new(left, top, right - left, bottom - top);
+        if full && tab == BottomTab::Git {
+            let top = l.title_bar.bottom() + ISLAND_GAP;
+            let card = Rect::new(left, top, right - left, bottom - top);
+            let header_h = BOTTOM_TABS_H.min(card.h);
+            l.bottom_tool = card;
+            l.bottom_header = Rect::new(card.x, card.y, card.w, header_h);
+            l.bottom_content = Rect::new(
+                card.x,
+                card.y + header_h,
+                card.w,
+                (card.h - header_h).max(0.0),
+            );
+            l.git_panel = l.bottom_content;
             return;
         }
+        let min = match tab {
+            BottomTab::Git => MIN_HEIGHT,
+            BottomTab::Terminal => crate::app::terminal::MIN_HEIGHT,
+        };
         let room = l.editor.h - EDITOR_MIN - ISLAND_GAP;
-        if room < MIN_HEIGHT {
+        if room < min {
             return;
         }
-        let h = height.clamp(MIN_HEIGHT, room);
-        let cut = ((h + ISLAND_GAP) * share).round();
+        let h = height.clamp(min, room);
+        let cut = ((h + ISLAND_GAP) * share.clamp(0.0, 1.0)).round();
         for rect in [
             &mut l.editor,
             &mut l.gutter,
             &mut l.text,
             &mut l.sidebar,
+            &mut l.rail,
             &mut l.tree,
             &mut l.splitter,
         ] {
             rect.h = (rect.h - cut).max(0.0);
         }
-        l.git_panel = Rect::new(left, bottom - cut + ISLAND_GAP, right - left, h);
+        let card = Rect::new(left, bottom - cut + ISLAND_GAP, right - left, h);
+        let header_h = BOTTOM_TABS_H.min(card.h);
+        l.bottom_tool = card;
+        l.bottom_header = Rect::new(card.x, card.y, card.w, header_h);
+        l.bottom_content = Rect::new(
+            card.x,
+            card.y + header_h,
+            card.w,
+            (card.h - header_h).max(0.0),
+        );
+        if tab == BottomTab::Git {
+            l.git_panel = l.bottom_content;
+        }
         // 过渡中上沿不能拖。
         if share >= 1.0 {
             l.git_divider = Rect::new(left, bottom - cut, right - left, ISLAND_GAP);

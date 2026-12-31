@@ -387,10 +387,11 @@ impl GlobalSearch {
 }
 
 impl App {
-    /// 返回侧栏中顶栏以下的区域，搜索面板绘制在这里。
+    /// 返回侧栏面板（标题行以下）的区域，搜索面板绘制在这里。
     pub(crate) fn panel_rect(&self) -> Rect {
         let s = self.layout.sidebar;
-        Rect::new(s.x, TOP_BAR_END, s.w, (s.bottom() - TOP_BAR_END).max(0.0))
+        let top = self.layout.sidebar_header.y;
+        Rect::new(s.x, top, s.w, (s.bottom() - top).max(0.0))
     }
 
     /// 返回搜索面板各部分的布局。
@@ -465,10 +466,7 @@ impl App {
             return;
         }
 
-        let from = std::mem::replace(&mut self.panels.sidebar.view, view);
-        self.panels.sidebar.view_slide = self
-            .clock(crate::app::animation::VIEW_SLIDE)
-            .map(|clock| (from, clock));
+        self.panels.sidebar.view = view;
         self.finish_name_input();
         self.relayout();
 
@@ -484,6 +482,44 @@ impl App {
         }
 
         self.request_redraw();
+    }
+
+    /// 处理左侧工具窗栏上一个入口的点击：侧栏视图切换（再点一次收起侧栏）、终端或 Git 面板。
+    pub(in crate::app) fn press_rail_tool(&mut self, tool: crate::layout::RailTool) {
+        use crate::layout::{RailTool, SidebarView};
+        match tool {
+            RailTool::View(view) => {
+                if self.panels.sidebar.visible && self.panels.sidebar.view == view {
+                    self.set_sidebar(false);
+                    self.request_redraw();
+                    return;
+                }
+                match view {
+                    SidebarView::Files => self.show_files(),
+                    SidebarView::Search => self.show_global_search(false, None),
+                    SidebarView::Commit => self.show_commit(),
+                }
+            }
+            RailTool::Terminal => {
+                if self.terminal_enabled() {
+                    self.click_terminal_button();
+                }
+            }
+            RailTool::Git => {
+                if !self.git_enabled() {
+                    return;
+                }
+                if self.git.root.is_none() {
+                    self.flash(winc_i18n::t!("git-not-a-repository"));
+                    return;
+                }
+                if self.git.panel.docked {
+                    self.toggle_git_panel();
+                } else {
+                    self.git_show_log();
+                }
+            }
+        }
     }
 
     /// 把侧栏切换到文件树，并把焦点交给文件树（`⇧⌘E`）。

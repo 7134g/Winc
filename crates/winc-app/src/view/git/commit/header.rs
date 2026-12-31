@@ -15,6 +15,7 @@ pub(super) fn draw_header(
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) {
     let header = parts.header;
+    crate::view::workspace::sidebar::draw_panel_title(app, frame, t!("workspace-sidebar-commit"));
     let p = &*app.palette;
     for (rect, target) in parts.tools {
         let open = target == CommitTarget::More
@@ -73,17 +74,9 @@ pub(super) fn context_widths(app: &App, frame: &mut Frame<'_>, row: Rect) -> (f3
     }
     let size = app.fonts.ui_small;
     let right = row.right() - if sync > 0.0 { sync + BUTTON_GAP } else { 0.0 };
-    let head = frame.measure(Font::ui(size), &head_label(app));
-    let branch = LOCATION_LEAD.1 + head + CONTEXT_PICK_TAIL;
     let button = |text: f32| LOCATION_PICK_LEAD.1 + text + CONTEXT_PICK_PAD;
     let full = button(frame.measure(Font::ui(size), &app.git_current_repository_name()));
-    let kept = full
-        .min((right - row.x) * LOCATION_SHARE)
-        .max(button(LOCATION_MIN_TEXT));
-    let room = (right - PATH_SEPARATOR - branch - row.x)
-        .max(kept)
-        .min(right - row.x);
-    (full.min(room).max(0.0), sync)
+    (full.min((right - row.x).max(0.0)), sync)
 }
 
 /// 绘制 Git 上下文一行左边的按钮：图标、名字，宽度贴合文字；`chevron` 为真时名字后面有下拉箭头。
@@ -144,19 +137,11 @@ pub(super) fn draw_context_pick(
     pick.right()
 }
 
-/// 仓库按钮与分支按钮之间分隔符所占的宽度（逻辑像素）：一个「/」，两侧紧贴两个按钮。
-const PATH_SEPARATOR: f32 = 8.0;
+/// 上下文一行中仓库按钮里图标中心和文字左边离按钮左边的距离（逻辑像素）：图标与项目徽章对齐，
+/// 文字紧跟图标，相隔 6。
+const LOCATION_PICK_LEAD: (f32, f32) = (BADGE_CENTER, BADGE_CENTER + 12.0);
 /// 没有下拉箭头的上下文按钮里文字右边到按钮右边的留白（逻辑像素）。
 const CONTEXT_PICK_PAD: f32 = 6.0;
-/// 仓库按钮里图标中心和文字左边离按钮左边的距离（逻辑像素）：图标与项目徽章的中心对齐，文字
-/// 紧跟图标，相隔 6。
-const LOCATION_PICK_LEAD: (f32, f32) = (BADGE_CENTER, BADGE_CENTER + 12.0);
-/// 上下文一行放不下时仓库名至少保留的宽度（逻辑像素）：约三个字符。
-const LOCATION_MIN_TEXT: f32 = 24.0;
-/// 上下文一行放不下时仓库按钮最多占的份额（0 到 1），其余留给分支。
-///
-/// 取自调参：两个名字都要截短时各自仍能辨认；分支名是这一行的主体，占多数。
-const LOCATION_SHARE: f32 = 0.4;
 
 /// 绘制上下文一行：左边是仓库按钮（有多个仓库时）、分隔符和分支按钮，右端是同步控件。
 ///
@@ -174,16 +159,8 @@ pub(super) fn draw_branch_row(
         return;
     }
     let p = &*app.palette;
-    let mut right = row.right();
-    if sync_shown(app) {
-        right = draw_sync(app, frame, row, sync, clip, hits) - BUTTON_GAP;
-    }
-    let head = head_label(app);
-    let names = vec![(head.as_str(), p.text)];
-    let size = app.fonts.ui_small;
-    let name = app.git_current_repository_name();
-    let (mut row, mut lead) = (row, (BADGE_CENTER, BADGE_ROOM));
-    if app.git.repositories.len() >= 2 {
+    let right = row.right();
+    if app.git.repositories.len() >= 2 && location > 0.0 {
         draw_context_pick(
             app,
             frame,
@@ -193,41 +170,14 @@ pub(super) fn draw_branch_row(
             CommitTarget::Location,
             app.picker_lists_repositories(),
             |frame, center, color| icons::folder_small(frame, center, color, clip),
-            &[(name.as_str(), p.text_muted)],
+            &[(app.git_current_repository_name().as_str(), p.text_muted)],
             clip,
             hits,
         );
-        // 分隔符和分支按钮跟着过渡中的宽度走，名字比它短时也不提前靠拢。
-        let end = (row.x + location).min(right);
-        let slash = frame.measure(Font::ui(size), "/");
-        let at = end + (PATH_SEPARATOR - slash) / 2.0;
-        label(frame, app, size, (at, row), "/", p.text_dim, clip);
-        let left = end + PATH_SEPARATOR;
-        row = Rect::new(left, row.y, (row.right() - left).max(0.0), row.h);
-        lead = LOCATION_LEAD;
     }
-    draw_context_pick(
-        app,
-        frame,
-        row,
-        lead,
-        (right, true),
-        CommitTarget::Branch,
-        app.branch_picker_from(crate::app::GitAnchor::Branch),
-        |frame, center, color| icons::branch_small(frame, center, color, clip),
-        &names,
-        clip,
-        hits,
-    );
-}
-
-/// 分支按钮上写的名字：当前分支；游离时是括号里的提交号，还没有读到状态时为空。
-fn head_label(app: &App) -> String {
-    let head = app.git.status.as_ref().and_then(|s| s.head.as_ref());
-    head.map_or_else(String::new, |head| match head {
-        Head::Branch(name) => name.clone(),
-        Head::Detached(oid) => format!("({oid})"),
-    })
+    if sync_shown(app) {
+        draw_sync(app, frame, row, sync, clip, hits);
+    }
 }
 
 /// 有没有同步控件：没有远程时没有东西可同步，但操作的进度和结果仍然显示在这里。

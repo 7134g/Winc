@@ -80,7 +80,10 @@ fn terminal_tabs_come_back_with_the_folder() {
     assert_eq!(app.terminal.tabs.len(), 2);
     assert_eq!(app.terminal.active, 1);
     assert_eq!(app.terminal.tabs[1].label(), "server");
-    assert_eq!(app.layout.terminal.h, 300.0);
+    assert_eq!(
+        app.layout.terminal.h,
+        300.0 - crate::app::git::panel::BOTTOM_TABS_H
+    );
     // 终端里已经有标签了：不再加。
     app.restore_terminal(&saved);
     assert!(app.terminal.want.is_empty());

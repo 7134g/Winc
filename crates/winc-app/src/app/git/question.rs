@@ -99,6 +99,42 @@ impl QuestionView {
         }
     }
 
+    /// 返回与指定版本比较文件的对话框内容：文件名和一个输入框。
+    pub(super) fn compare_file_revision(file: &str) -> Self {
+        Self {
+            title: t!("git-compare-revision-title").to_owned(),
+            message: None,
+            message_lines: 0,
+            values: vec![QuestionValue {
+                label: t!("git-compare-file"),
+                text: file.to_owned(),
+                mono: false,
+            }],
+            inputs: vec![QuestionInput {
+                label: t!("git-compare-with"),
+                placeholder: t!("git-go-to-placeholder"),
+            }],
+            confirm: t!("git-compare-button"),
+            remember: "",
+        }
+    }
+
+    /// 返回「重置 HEAD」对话框的内容：一个输入框。
+    pub(super) fn reset_head() -> Self {
+        Self {
+            title: t!("git-reset-head-title").to_owned(),
+            message: None,
+            message_lines: 0,
+            values: Vec::new(),
+            inputs: vec![QuestionInput {
+                label: t!("git-reset-head-to"),
+                placeholder: t!("git-go-to-placeholder"),
+            }],
+            confirm: t!("git-reset-head-button"),
+            remember: "",
+        }
+    }
+
     /// 返回给一组目录起名的对话框内容：一个输入框。
     pub(super) fn rename_group() -> Self {
         Self {

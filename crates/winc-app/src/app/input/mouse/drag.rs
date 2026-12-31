@@ -234,7 +234,7 @@ impl App {
                     }
                     return;
                 }
-                let max = (self.layout.window.w - 320.0).max(min);
+                let max = crate::layout::max_panel_width(self.layout.window.w).max(min);
                 self.panels.sidebar.width = width.clamp(min, max);
                 if self.panels.sidebar.visible {
                     self.relayout();

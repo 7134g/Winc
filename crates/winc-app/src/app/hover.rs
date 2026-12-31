@@ -25,6 +25,12 @@ pub enum Hover {
     /// 选择面板里的一个按钮。
     PickerPart(PickerPart),
     ProjectName,
+    /// 全局顶栏中的分支按钮。
+    BranchName,
+    /// 左侧工具窗栏中终端、Git 面板的入口。
+    RailTool(crate::layout::RailTool),
+    /// 底部统一工具窗的页签。
+    BottomTab(crate::layout::BottomTab),
     SidebarButton,
     NewTab,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」，用于列出全部标签。
@@ -211,6 +217,8 @@ impl Hover {
                 | Hover::RunFile
                 | Hover::PluginButton(..)
                 | Hover::ViewTab(_)
+                | Hover::RailTool(_)
+                | Hover::BranchName
                 | Hover::Outline(OutlineTarget::FoldAll)
                 | Hover::MarkdownToc(preview::markdown::TocTarget::Pin)
                 | Hover::MarkdownInsert(..)

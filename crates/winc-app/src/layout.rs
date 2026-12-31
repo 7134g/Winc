@@ -34,12 +34,16 @@ pub use wrap::wrap_text;
 pub struct Layout {
     /// 整个窗口。
     pub window: Rect,
-    /// 侧栏卡片，从窗口顶部的留白之下到状态栏。
+    /// 横跨窗口的全局顶栏：项目、分支和窗口按钮。
+    pub title_bar: Rect,
+    /// 左侧竖向工具窗栏：侧栏视图和终端、Git 面板的入口。
+    pub rail: Rect,
+    /// 侧栏卡片，从侧栏标题行到状态栏（或底部 Git 面板的上沿）。
     ///
     /// 宽度不随展开比例变化：未完全展开时左侧伸到窗口外，
-    /// 隐藏时整个位于窗口外（`right()` 不大于 0）。
+    /// 隐藏时整个位于窗口外（`right()` 不大于 0）。左侧工具窗栏不随侧栏收起。
     pub sidebar: Rect,
-    /// 侧栏第二行：左边项目和分支，右端当前视图的工具。
+    /// 侧栏标题行：面板标题（Project / Search / Commit）和当前视图的工具。
     pub sidebar_header: Rect,
     /// 侧栏中的文件树区域，位于项目名所在行之下；文件视图里不含底部的大纲。
     pub tree: Rect,
@@ -113,6 +117,12 @@ pub struct Layout {
     pub git_panel: Rect,
     /// 编辑区和 Git 面板之间的间距：上下拖动调整面板的高度。
     pub git_divider: Rect,
+    /// 底部统一工具窗（Git / Terminal）的整张卡片、页签行和内容区；不显示时尺寸为 0。
+    pub bottom_tool: Rect,
+    /// 底部统一工具窗的页签行。
+    pub bottom_header: Rect,
+    /// 底部统一工具窗的内容区（页签行以下）。
+    pub bottom_content: Rect,
 }
 
 impl Layout {
@@ -143,23 +153,25 @@ impl Layout {
 
         // 取整：拖动分隔条时宽度来自鼠标位置，可能是小数。`visible_w` 已取整；若 `full_w` 不取整，
         // 两者的小数差会计入侧栏起点，拖动时整个侧栏随鼠标左右抖动。
-        let min_w = min_panel_width(left_end);
-        let full_w = panel_width
-            .max(min_w)
-            .min((width - 320.0).max(min_w))
-            .round();
+        // 左侧一列包含竖向工具窗栏、间距和侧栏卡片；`panel_width` 记的是侧栏卡片占的宽度。
+        let rail_slot = RAIL_W + ISLAND_GAP;
+        let min_panel = min_panel_width(left_end);
+        let max_panel = max_panel_width(width).max(min_panel);
+        let full_w = (panel_width.clamp(min_panel, max_panel) + rail_slot).round();
         let visible_w = (full_w * shown.clamp(0.0, 1.0)).round();
         let side_x = visible_w - full_w;
         // 侧栏占据的一列宽 `full_w`：左侧和上方留出 `ISLAND_MARGIN`，右侧留出卡片间距的一半，
-        // 其余是侧栏卡片。
+        // 其余是侧栏卡片。工具窗栏固定在窗口左侧，不随侧栏收起。
         let m = ISLAND_MARGIN;
+        let title_bar = Rect::new(m, m, (width - 2.0 * m).max(0.0), TOP_BAR);
+        let rail = Rect::new(m, WORKSPACE_TOP, RAIL_W, (body_h - WORKSPACE_TOP).max(0.0));
         let sidebar = Rect::new(
-            side_x + m,
-            m,
-            full_w - m - ISLAND_GAP / 2.0,
-            (body_h - m).max(0.0),
+            side_x + m + rail_slot,
+            WORKSPACE_TOP,
+            (full_w - rail_slot - m - ISLAND_GAP / 2.0).max(0.0),
+            (body_h - WORKSPACE_TOP).max(0.0),
         );
-        let sidebar_header = Rect::new(sidebar.x, TOP_BAR_END, sidebar.w, SIDEBAR_HEADER);
+        let sidebar_header = Rect::new(sidebar.x, WORKSPACE_TOP, sidebar.w, SIDEBAR_HEADER);
         let tree = Rect::new(
             sidebar.x,
             sidebar_header.bottom(),
@@ -171,14 +183,12 @@ impl Layout {
         let splitter_w = if shown >= 1.0 { 6.0 } else { 0.0 };
         let splitter = Rect::new(visible_w - 3.0, 0.0, splitter_w, body_h);
 
-        // 编辑区卡片从侧栏卡片右侧的间距之后开始；侧栏隐藏时与窗口左边缘相隔 `ISLAND_MARGIN`。
-        let main_x = (visible_w + ISLAND_GAP / 2.0).max(m);
+        // 编辑区卡片从侧栏卡片右侧的间距之后开始；侧栏隐藏时与工具窗栏相隔 `ISLAND_GAP`。
+        let main_x = (visible_w + ISLAND_GAP / 2.0).max(m + rail_slot);
         let main_w = (width - m - main_x).max(0.0);
-        let top_bar = Rect::new(main_x, m, main_w, TOP_BAR);
+        let top_bar = Rect::new(main_x, WORKSPACE_TOP, main_w, TOP_BAR);
 
-        // 侧栏开关固定在红绿灯右侧，侧栏展开、收起和动画期间位置不变，连续点击时无需重新定位。
-        // 侧栏收起时标签从开关右侧开始，与开关相隔 `TAB_GAP`，和标签之间的间距相同；
-        // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。
+        // 侧栏开关固定在红绿灯右侧，位于全局顶栏左端，位置不随侧栏展开、收起变化。
         let button_y = m + (TOP_BAR - BUTTON) / 2.0;
         let sidebar_button = Rect::new(
             first_button_x(icons::SIDEBAR_WIDTH, left_end),
@@ -190,7 +200,7 @@ impl Layout {
         // 标签栏延伸到顶栏右端：查找由快捷键打开，设置的入口位于菜单栏和命令面板中。
         let tabs = Rect::new(
             tabs_x,
-            m,
+            WORKSPACE_TOP,
             (top_bar.right() - 8.0 - tabs_x).max(0.0),
             TOP_BAR,
         );
@@ -218,6 +228,8 @@ impl Layout {
 
         Layout {
             window,
+            title_bar,
+            rail,
             sidebar,
             sidebar_header,
             tree,
@@ -252,6 +264,9 @@ impl Layout {
             column: Rect::default(),
             git_panel: Rect::default(),
             git_divider: Rect::default(),
+            bottom_tool: Rect::default(),
+            bottom_header: Rect::default(),
+            bottom_content: Rect::default(),
         }
     }
 

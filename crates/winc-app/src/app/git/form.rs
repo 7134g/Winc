@@ -51,6 +51,10 @@ pub(crate) enum FormKind {
     GoToRevision,
     /// 把 Git 日志中的提交 `commit` 与输入的提交号、分支名或标签名比较。
     CompareRevision { commit: String },
+    /// 把文件 `path` 与输入的提交号、分支名或标签名比较。
+    CompareFileRevision { path: PathBuf },
+    /// 把当前分支重置到输入的提交号、分支名或标签名（保留改动，不暂存）。
+    ResetHead,
     /// 按路径筛选 Git 日志：输入相对仓库根目录的路径或通配。
     LogPath,
     /// 手动添加仓库：输入仓库中一个目录的路径，绝对路径或相对于打开的目录。
@@ -120,6 +124,10 @@ impl FormKind {
             FormKind::ForwardPort(target) => Some(QuestionView::forward_port(target.as_str())),
             FormKind::GoToRevision => Some(QuestionView::go_to_revision()),
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
+            FormKind::CompareFileRevision { path } => Some(QuestionView::compare_file_revision(
+                &winc_editor::display_name(path),
+            )),
+            FormKind::ResetHead => Some(QuestionView::reset_head()),
             FormKind::LogPath => Some(QuestionView::log_path()),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
             FormKind::RenameGroup(_) => Some(QuestionView::rename_group()),
@@ -526,18 +534,22 @@ impl App {
             FormKind::Connect => self.connect_plan(dialog),
             FormKind::ForwardPort(_) => self.forward_port_plan(dialog),
             FormKind::Transfer(form) => self.transfer_plan(dialog, form),
-            FormKind::GoToRevision | FormKind::CompareRevision { .. } => {
+            FormKind::GoToRevision
+            | FormKind::CompareRevision { .. }
+            | FormKind::CompareFileRevision { .. }
+            | FormKind::ResetHead => {
                 let revision = dialog.name.text().trim();
                 // 提交号、分支名和标签名都不含空白，也不以 `-` 开头。
                 let problem = revision.starts_with('-') || revision.contains(char::is_whitespace);
+                let confirm = match dialog.kind {
+                    FormKind::GoToRevision => t!("git-go-to-button"),
+                    FormKind::ResetHead => t!("git-reset-head-button"),
+                    _ => t!("git-compare-button"),
+                };
                 FormPlan {
                     problem: problem.then(|| t!("git-go-to-invalid").to_owned()),
                     problem_in: None,
-                    confirm: if matches!(dialog.kind, FormKind::GoToRevision) {
-                        t!("git-go-to-button")
-                    } else {
-                        t!("git-compare-button")
-                    },
+                    confirm,
                     enabled: !revision.is_empty() && !problem,
                     base: String::new(),
                     base_enabled: false,
@@ -770,6 +782,19 @@ impl App {
             self.compare_log_with_revision(commit, revision);
             return;
         }
+        if let FormKind::CompareFileRevision { path } = &dialog.kind {
+            let path = path.clone();
+            let revision = dialog.name.text().trim().to_owned();
+            self.close_form_dialog();
+            self.compare_file_with_revision(path, revision);
+            return;
+        }
+        if matches!(dialog.kind, FormKind::ResetHead) {
+            let revision = dialog.name.text().trim().to_owned();
+            self.close_form_dialog();
+            self.reset_head_to(revision);
+            return;
+        }
         if let FormKind::RenameGroup(folder) = &dialog.kind {
             let (folder, name) = (folder.clone(), dialog.name.text().to_owned());
             self.close_form_dialog();
@@ -820,6 +845,8 @@ impl App {
             | FormKind::ForwardPort(_)
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
+            | FormKind::CompareFileRevision { .. }
+            | FormKind::ResetHead
             | FormKind::RenameGroup(_)
             | FormKind::LogPath
             | FormKind::AddRepository => {}

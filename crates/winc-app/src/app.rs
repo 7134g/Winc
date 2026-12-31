@@ -365,6 +365,8 @@ pub enum UserEvent {
     GitStatus,
     /// 后台已取得某个文件在 Git 中的版本，可以打开差异。
     GitContent,
+    /// 后台已读取文件在当前提交（HEAD）中的内容。
+    TreeRevision(Box<crate::app::git::tree::TreeRevision>),
     /// 后台比较完了「未提交的更改」标签中的一段。
     GitCombined,
     /// 后台已重新比较完一个差异标签。
@@ -1148,6 +1150,7 @@ impl App {
         match done {
             UserEvent::GitStatus => self.poll_git(),
             UserEvent::GitContent => self.poll_git_content(),
+            UserEvent::TreeRevision(revision) => self.show_tree_revision(*revision),
             UserEvent::GitCombined => self.poll_combined(),
             UserEvent::GitCommit => self.poll_commit(),
             UserEvent::GitBase => self.poll_bases(),

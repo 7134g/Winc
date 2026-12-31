@@ -808,6 +808,12 @@ impl App {
         }
 
         match command {
+            MenuCommand::TreeGit(_)
+            | MenuCommand::GitStashOp(..)
+            | MenuCommand::GitAddRemote
+            | MenuCommand::GitRemote(..) => {
+                self.run_tree_git_command(command, path);
+            }
             MenuCommand::GitAction(Action::GitShowLog) => {
                 if let Some(root) = self.tree_repository(path.as_deref()) {
                     self.git_show_log_for(root);

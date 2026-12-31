@@ -14,7 +14,7 @@ impl App {
     pub(crate) fn commit_parts(&self) -> CommitParts {
         let s = self.layout.sidebar;
         let panel = Rect::new(s.x, TOP_BAR_END, s.w, (s.bottom() - TOP_BAR_END).max(0.0));
-        let header = Rect::new(panel.x, panel.y, panel.w, SIDEBAR_HEADER);
+        let header = Rect::new(s.x, crate::theme::WORKSPACE_TOP, s.w, SIDEBAR_HEADER);
         let tool = |i: usize| {
             let x = header.right() - 8.0 - (4 - i) as f32 * TOOL;
             Rect::new(x, header.y + (header.h - TOOL) / 2.0, TOOL, TOOL)
@@ -28,9 +28,21 @@ impl App {
         let inner_x = panel.x + MARGIN;
         let inner_w = (panel.w - 2.0 * MARGIN).max(0.0);
 
-        // Git 上下文：写在哪、在哪个分支、和上游差多少，提交前一眼能看到。
-        let context_y = header.bottom();
-        let branch = Rect::new(inner_x, context_y, inner_w, CONTEXT_ROW);
+        // 分支已移到全局顶栏；这里只在多仓库或需要同步时保留一行仓库与同步状态。
+        let context_shown = self.git.root.is_some()
+            && (self.git.repositories.len() >= 2
+                || self.git.branch.running.is_some()
+                || self.git.branch.finished.is_some()
+                || !matches!(
+                    self.git_sync_state(),
+                    SyncState::InSync | SyncState::NoRemote | SyncState::Hidden
+                ));
+        let branch = Rect::new(
+            inner_x,
+            header.bottom(),
+            inner_w,
+            if context_shown { CONTEXT_ROW } else { 0.0 },
+        );
         // 仓库按钮在上下文一行的左端，选择面板从这一行下面展开，和各行同宽。
         let location = (self.git.repositories.len() >= 2).then_some(branch);
         let banner = (self.commit_banner_height() > 0.0).then(|| {
@@ -65,7 +77,12 @@ impl App {
         };
         let (commit, commit_menu, push, generate) = buttons;
         let top = banner.map_or(branch.bottom(), |(rect, _)| rect.bottom());
-        let list_y = top + SIDEBAR_LIST_GAP;
+        let list_y = top
+            + if branch.h > 0.0 || banner.is_some() {
+                SIDEBAR_LIST_GAP
+            } else {
+                SIDEBAR_GAP
+            };
         let above = match (card, undo) {
             // 卡片滑入、滑出时这段间隔按露出比例伸缩，卡片完全收起时列表的下沿与视图底部重合。
             (Some(card), _) => card.y - SIDEBAR_LIST_GAP * card_share,

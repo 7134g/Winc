@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::path::Path;
 
-use winc_editor::git::{Change, Entry, Head, Operation, Status};
+use winc_editor::git::{Change, Entry, Operation, Status};
 use winc_i18n::t;
 
 use crate::app::animation::stage;
@@ -24,8 +24,8 @@ use crate::app::{
 };
 use crate::icons::Direction;
 use crate::view::workspace::sidebar::{
-    BADGE_CENTER, BADGE_ROOM, CHAIN_FOLD, CHAIN_GAP, CHAIN_SEPARATOR, FADE_FROM, NAME_FADE,
-    fold_chain, git_color, retracting_color,
+    BADGE_CENTER, CHAIN_FOLD, CHAIN_GAP, CHAIN_SEPARATOR, FADE_FROM, NAME_FADE, fold_chain,
+    git_color, retracting_color,
 };
 use crate::view::*;
 
@@ -56,9 +56,6 @@ use worktrees::*;
 
 /// Git 上下文按钮里文字右边到按钮右边的宽度（逻辑像素）：空隙加下拉箭头。
 const CONTEXT_PICK_TAIL: f32 = 18.0;
-/// 上下文一行中跟在分隔符之后的按钮里，图标中心和文字左边离按钮左边的距离（逻辑像素）：
-/// 图标 12 宽，左右各留 6。
-const LOCATION_LEAD: (f32, f32) = (12.0, 24.0);
 /// 同步控件里提交数左边的留白（逻辑像素）。
 const SYNC_TEXT_LEFT: f32 = 8.0;
 /// 「修改上次提交」的勾选框中心离那一段左边的距离（逻辑像素）：边长 12 的勾选框左边留 1。
@@ -149,9 +146,11 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
         scroll,
         content,
     );
-    let widths = context_widths(app, frame, parts.branch);
-    let widths = app.track_context_row(widths);
-    draw_context(app, frame, &parts, widths, &mut hits);
+    if parts.branch.h > 0.0 {
+        let widths = context_widths(app, frame, parts.branch);
+        let widths = app.track_context_row(widths);
+        draw_context(app, frame, &parts, widths, &mut hits);
+    }
     draw_banner(app, frame, &parts, &mut hits);
     draw_history(app, frame, &parts, &mut hits);
     // 提交历史一组的滚动条贴在组内各行的右边，放得下时没有。

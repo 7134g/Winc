@@ -26,6 +26,135 @@ impl App {
         }
     }
 
+    /// 返回文件树右键菜单中的 `Git` 子菜单；这一项不在仓库里或 Git 模块关闭时返回 `None`。
+    fn tree_git_menu(
+        &self,
+        path: Option<&Path>,
+        kind: Option<EntryKind>,
+        include_ignore: bool,
+    ) -> Option<super::MenuEntry> {
+        use crate::app::git::branch::{RemoteOp, StashOp};
+        use crate::app::git::commit::IgnoreKind;
+        use crate::app::input::context_menu::TreeGitAction::*;
+        use MenuEntry::{Item, Separator, Submenu};
+
+        if !self.git_enabled() {
+            return None;
+        }
+        let target = path?;
+        let (root, relative) = self.repo_of(target)?;
+        let is_file = kind == Some(EntryKind::File);
+        let is_root = relative.as_os_str().is_empty() || target == root.as_path();
+        let current = self.git.root.as_deref() == Some(root.as_path());
+        let busy = self.git.branch.running.is_some();
+        let (untracked, changed, unstaged) = self
+            .status_in(&root, |status| {
+                let mut changed = false;
+                let mut unstaged = false;
+                for entry in &status.entries {
+                    if entry.path == target || entry.path.starts_with(target) {
+                        changed = true;
+                        unstaged |= entry.unstaged.is_some();
+                    }
+                }
+                // Git 对整个未跟踪目录只报一条记录，其中的文件按未跟踪处理。
+                let untracked = is_file
+                    && status.entries.iter().any(|entry| {
+                        entry.untracked()
+                            && (entry.path == target || target.starts_with(&entry.path))
+                    });
+                if untracked {
+                    changed = true;
+                    unstaged = true;
+                }
+                (untracked, changed, unstaged)
+            })
+            .unwrap_or((false, false, false));
+        let repo_changed = self
+            .status_in(&root, |status| !status.entries.is_empty())
+            .unwrap_or(false);
+        let tracked_file = is_file && !untracked;
+        let on_branch = current
+            && self
+                .git
+                .status
+                .as_ref()
+                .and_then(|s| s.head.as_ref())
+                .is_some_and(|head| matches!(head, winc_editor::git::Head::Branch(_)));
+        let has_remotes = current && !self.git.remotes.is_empty();
+        let item = |action, enabled: bool| Item(MenuCommand::TreeGit(action), enabled && !busy);
+        let mut items = vec![
+            item(CommitFile, is_file && changed),
+            item(Add, changed && unstaged),
+            Separator,
+            item(Blame, tracked_file),
+            item(ShowDiff, is_file && (changed || tracked_file)),
+            item(CompareRevision, tracked_file),
+            item(CompareBranch, tracked_file || is_root),
+            item(History, true),
+            item(ShowCurrentRevision, tracked_file),
+            Separator,
+            item(Rollback, changed),
+            Separator,
+            item(Push, has_remotes && on_branch),
+            item(Pull, has_remotes && on_branch),
+            item(Fetch, has_remotes),
+            Separator,
+            item(Merge, on_branch),
+            item(Rebase, on_branch),
+            Separator,
+            item(Branches, true),
+            item(NewBranch, true),
+            item(NewTag, true),
+            item(ResetHead, on_branch),
+            Separator,
+            item(Stash, current && repo_changed),
+        ];
+        // 恢复储藏：每条储藏一个子菜单，列出应用、弹出和删除。
+        if current && !self.git.stashes.is_empty() {
+            let stashes = self
+                .git
+                .stashes
+                .iter()
+                .enumerate()
+                .map(|(i, stash)| {
+                    let ops = [StashOp::Apply, StashOp::Pop, StashOp::Drop]
+                        .into_iter()
+                        .map(|op| Item(MenuCommand::GitStashOp(op, i), !busy))
+                        .collect();
+                    Submenu(stash.name.clone(), ops)
+                })
+                .collect();
+            items.push(Submenu(t!("menu-tree-git-unstash").to_owned(), stashes));
+        } else {
+            items.push(Item(MenuCommand::TreeGit(Unstash), false));
+        }
+        // 管理远程仓库：添加，以及每个远程的修改地址和移除。
+        let mut remotes = vec![Item(MenuCommand::GitAddRemote, !busy)];
+        if current {
+            for (i, remote) in self.git.remote_list.iter().enumerate() {
+                let ops = [RemoteOp::Edit, RemoteOp::Remove]
+                    .into_iter()
+                    .map(|op| Item(MenuCommand::GitRemote(op, i), !busy))
+                    .collect();
+                remotes.push(Submenu(remote.name.clone(), ops));
+            }
+        }
+        items.push(Submenu(t!("menu-tree-git-remotes").to_owned(), remotes));
+        items.push(Item(MenuCommand::TreeGit(Clone), true));
+        // 原有忽略规则子菜单跟在 Git 子菜单末尾。
+        let ignore: Vec<IgnoreKind> = if include_ignore && current {
+            self.ignore_kinds(target)
+        } else {
+            Vec::new()
+        };
+        if !ignore.is_empty() {
+            items.push(Separator);
+            items.extend(ignore_menus(&ignore));
+        }
+        Some(Submenu(t!("menu-tree-git").to_owned(), items))
+    }
+
     /// 处理右键点击（macOS 上也包括 `⌃` 单击）：点在标签上弹出标签菜单，点在文件树里弹出
     /// 文件树菜单，点在编辑区里弹出编辑区菜单。
     ///
@@ -388,32 +517,17 @@ impl App {
                 {
                     menu.insert(at + 1, MenuEntry::Item(MenuCommand::RunScript, true));
                 }
-                // Git 模块开着、文件在仓库里：最后加「与分支比较」和「显示文件历史」，有更改的
-                // 文件再加暂存与回滚。未跟踪的文件和目录再加两种忽略规则的子菜单。
-                let file_in_repo = (path.as_deref())
-                    .filter(|path| kind == Some(EntryKind::File) && self.in_repo(path));
-                if let Some(path) = file_in_repo {
-                    menu.extend([
-                        MenuEntry::Separator,
-                        MenuEntry::Item(MenuCommand::CompareWithPrevious, true),
-                        MenuEntry::Item(MenuCommand::CompareWithBranch, true),
-                        MenuEntry::Item(MenuCommand::FileHistory, true),
-                    ]);
-                    menu.extend(self.git_change_items(path));
+                // Git 模块开着、这一项在仓库里：末尾加 Git 子菜单；空白处按仓库根目录处理。
+                let git_path = path.clone().or_else(|| self.tree_repository(None));
+                if let Some(submenu) = self.tree_git_menu(git_path.as_deref(), kind, true) {
+                    menu.extend([MenuEntry::Separator, submenu]);
+                } else {
+                    let ignore = (path.as_deref()).map_or_else(Vec::new, |p| self.ignore_kinds(p));
+                    if !ignore.is_empty() {
+                        menu.push(MenuEntry::Separator);
+                        menu.extend(ignore_menus(&ignore));
+                    }
                 }
-                let whole_repo = self.tree_repository(path.as_deref()).is_some();
-                if whole_repo {
-                    menu.extend([
-                        MenuEntry::Separator,
-                        MenuEntry::Item(MenuCommand::CompareWithBranch, true),
-                        MenuEntry::Item(MenuCommand::GitAction(Action::GitShowLog), true),
-                    ]);
-                }
-                let ignore = (path.as_deref()).map_or_else(Vec::new, |p| self.ignore_kinds(p));
-                if !ignore.is_empty() && file_in_repo.is_none() && !whole_repo {
-                    menu.push(MenuEntry::Separator);
-                }
-                menu.extend(ignore_menus(&ignore));
                 menu
             }
             MenuTarget::Picture => vec![MenuEntry::Item(MenuCommand::CopyImage, true)],
@@ -850,6 +964,21 @@ impl App {
                     .position(|e| matches!(e, MenuEntry::Item(MenuCommand::GitRollbackFile, _)));
                 if let Some(at) = at {
                     menu.splice(at..at, stage);
+                }
+                let kind = self
+                    .git
+                    .status
+                    .as_ref()
+                    .and_then(|status| status.entries.iter().find(|entry| entry.path == *path))
+                    .map(|entry| {
+                        if entry.is_dir {
+                            EntryKind::Dir
+                        } else {
+                            EntryKind::File
+                        }
+                    });
+                if let Some(submenu) = self.tree_git_menu(Some(path), kind, false) {
+                    menu.extend([MenuEntry::Separator, submenu]);
                 }
                 menu
             }

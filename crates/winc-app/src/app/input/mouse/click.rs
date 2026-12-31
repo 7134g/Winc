@@ -546,7 +546,7 @@ impl App {
             // 从看到的宽度开始拖：记下的宽度可能比这个窗口放得下的大，否则开头一段拖了没有反应。
             Target::Splitter => {
                 let least = self.min_panel_width();
-                let most = (self.layout.window.w - 320.0).max(least);
+                let most = crate::layout::max_panel_width(self.layout.window.w).max(least);
                 self.pointer.drag = Drag::Splitter {
                     start_x: x,
                     start_width: self.panels.sidebar.width.clamp(least, most),
@@ -555,6 +555,9 @@ impl App {
             Target::TreeTool(tool) => self.run_tree_tool(tool),
             Target::TreeMore => self.open_tree_tools_menu(),
             Target::ProjectName => self.open_project_menu(),
+            Target::BranchName => self.open_branch_picker(crate::app::GitAnchor::Title),
+            Target::RailTool(tool) => self.press_rail_tool(tool),
+            Target::BottomTab(tab) => self.press_bottom_tab(tab),
             Target::SidebarButton => self.toggle_sidebar(),
             Target::NewTab => self.press_new_tab(),
             Target::TabList => self.open_tab_list_menu(),
@@ -915,7 +918,7 @@ impl App {
                 self.reset_git_panel_height();
             }
             Target::GitPanel(PanelHit::Divider) => {
-                let size = self.layout.git_panel.h;
+                let size = self.layout.bottom_tool.h;
                 self.pointer.drag = Drag::GitPanelDivider { start: y, size };
             }
             Target::GitPanel(hit) => self.press_git_panel(hit),

@@ -115,6 +115,15 @@ impl App {
         self.config.terminal_right == Some(true)
     }
 
+    /// 窗口底部统一工具窗中的终端停靠面板：默认在下方时是 `Primary`，否则是 `Other`。
+    pub(crate) fn bottom_terminal_dock(&self) -> Dock {
+        if self.terminal_right() {
+            Dock::Other
+        } else {
+            Dock::Primary
+        }
+    }
+
     /// 指定面板的停靠位置是否在编辑区右边。
     pub(crate) fn dock_right(&self, dock: Dock) -> bool {
         self.terminal_right() ^ (dock == Dock::Other)
@@ -262,13 +271,25 @@ impl App {
                     moved: false,
                     clock,
                 });
+        let bottom = self.bottom_terminal_dock();
+        if dock == bottom && open {
+            self.git.panel.tab = crate::layout::BottomTab::Terminal;
+        }
     }
 
     /// 状态栏上的终端按钮和 ⌘J：默认面板开着就收起，收起时就打开（没有标签时开一个）。
     ///
-    /// 与焦点位置无关，收起时焦点在面板外的留在原处。
+    /// 下方停靠的终端藏在 Git 页签后面时，先切到终端页签；已经在终端页签才收起。
     pub(in crate::app) fn click_terminal_button(&mut self) {
-        if self.terminal.primary.open {
+        let bottom = self.bottom_terminal_dock();
+        let hidden_behind_git = bottom == Dock::Primary
+            && self.terminal.primary.open
+            && self.git.panel.tab == crate::layout::BottomTab::Git
+            && (self.terminal.dock_has_tabs(Dock::Primary) || self.has_aux_tabs_in(Dock::Primary));
+        if hidden_behind_git {
+            self.git.panel.tab = crate::layout::BottomTab::Terminal;
+            self.focus_terminal_dock(Dock::Primary);
+        } else if self.terminal.primary.open {
             self.set_terminal_open(false);
         } else {
             self.open_terminal_panel();
@@ -276,6 +297,28 @@ impl App {
         self.reset_blink();
         self.relayout();
         self.request_redraw();
+    }
+
+    /// 打开或聚焦底部统一工具窗的终端页签；`terminal.position` 为右侧时只打开右侧面板。
+    pub(in crate::app) fn show_bottom_terminal_tab(&mut self) {
+        // shortcut: terminal.position=right 时终端仍在右侧停靠，底部的 Terminal 页签只负责打开它；
+        // 改为把所有终端统一放进底部工具窗时再移到这里。
+        if self.terminal_right() {
+            if self.terminal.primary.open {
+                self.focus_terminal_dock(Dock::Primary);
+            } else {
+                self.open_terminal_panel();
+            }
+            self.reset_blink();
+            return;
+        }
+        self.git.panel.tab = crate::layout::BottomTab::Terminal;
+        if self.terminal.primary.open {
+            self.focus_terminal_dock(Dock::Primary);
+        } else {
+            self.open_terminal_panel();
+        }
+        self.reset_blink();
     }
 
     /// 切换另一侧面板并在展开后恢复该处的焦点。

@@ -596,8 +596,6 @@ pub enum CommitTarget {
     OtherDirStage(usize, bool),
     /// Git 上下文一行的仓库按钮（打开的目录中有多个仓库时才有）：展开仓库选择器。
     Location,
-    /// Git 上下文的分支行：展开分支选择器。
-    Branch,
     /// 分支行右端的同步控件：同步、发布或获取，见 [`App::git_sync`]。
     Sync,
     /// 提交卡片底行的「生成提交信息」：用设置的模型生成；生成期间再次点击即取消。
@@ -1116,44 +1114,50 @@ impl App {
         views
     }
 
-    /// 顶栏里各视图切换图标的位置。
-    ///
-    /// 「提交」一段出现、消失途中按比例变窄，消失途中也还在。
-    pub(crate) fn sidebar_tabs(&self) -> Vec<(Rect, crate::layout::SidebarView)> {
-        use crate::layout::SidebarView;
-        let mut views = self.sidebar_views();
-        if !views.contains(&SidebarView::Commit) && self.view_tab_share(SidebarView::Commit) > 0.0 {
-            views.push(SidebarView::Commit);
+    /// 左侧竖向工具窗栏上的全部入口和位置：上方是侧栏视图，下方是终端和 Git 面板。
+    pub(crate) fn rail_tools(&self) -> Vec<(Rect, crate::layout::RailTool)> {
+        use crate::layout::RailTool;
+        let rail = self.layout.rail;
+        let size = 32.0;
+        let gap = 4.0;
+        let x = rail.x + (rail.w - size) / 2.0;
+        let mut tools = Vec::new();
+        let mut y = rail.y + 8.0;
+        for view in self.sidebar_views() {
+            tools.push((Rect::new(x, y, size, size), RailTool::View(view)));
+            y += size + gap;
         }
-        let views: Vec<_> = views
+        let mut bottom = rail.bottom() - 8.0;
+        if self.git_enabled() {
+            bottom -= size;
+            tools.push((Rect::new(x, bottom, size, size), RailTool::Git));
+            bottom -= gap;
+        }
+        if self.terminal_enabled() {
+            bottom -= size;
+            tools.push((Rect::new(x, bottom, size, size), RailTool::Terminal));
+        }
+        tools
+    }
+
+    /// 返回 (`x`, `y`) 处的工具窗栏入口。
+    pub(crate) fn rail_tool_at(&self, x: f32, y: f32) -> Option<crate::layout::RailTool> {
+        self.rail_tools()
             .into_iter()
-            .map(|v| (v, self.view_tab_share(v)))
-            .collect();
-        crate::layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, &views)
+            .find(|(rect, _)| rect.contains(x, y))
+            .map(|(_, tool)| tool)
     }
 
-    /// 视图 `view` 那一段的显示比例：「提交」一段出现、消失途中小于 1。
-    pub(crate) fn view_tab_share(&self, view: crate::layout::SidebarView) -> f32 {
-        match view {
-            crate::layout::SidebarView::Commit => self
-                .motion
-                .module_fx
-                .commit_tab
-                .share(self.git.root.is_some()),
-            _ => 1.0,
-        }
-    }
-
-    /// 侧栏视图切换中 `view` 一段图标的不透明度，0 到 1；只有「提交」一段会出现、消失。
-    pub(crate) fn view_tab_opacity(&self, view: crate::layout::SidebarView) -> f32 {
-        match view {
-            crate::layout::SidebarView::Commit => self
-                .motion
-                .module_fx
-                .commit_tab
-                .opacity(self.git.root.is_some()),
-            _ => 1.0,
-        }
+    /// 左栏中侧栏视图切换图标的位置（竖向工具窗栏上的 Project / Search / Commit）。
+    pub(crate) fn sidebar_tabs(&self) -> Vec<(Rect, crate::layout::SidebarView)> {
+        use crate::layout::{RailTool, SidebarView};
+        self.rail_tools()
+            .into_iter()
+            .filter_map(|(rect, tool)| match tool {
+                RailTool::View(view) => Some((rect, view)),
+                _ => None,
+            })
+            .collect::<Vec<(Rect, SidebarView)>>()
     }
 
     /// 「提交」视图图标角上的改动文件数；没有改动、还没读到状态时为 `None`。

@@ -26,6 +26,7 @@ use crate::layout::{drawn_scroll, drawn_scroll_line, scrollbar_thumb};
 use crate::theme::*;
 
 mod alert;
+mod bottom;
 mod controls;
 mod dialog;
 mod diff;
@@ -56,6 +57,7 @@ use workspace::sidebar::{
     draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
     tree_overflow,
 };
+use workspace::title_bar::{draw_rail, draw_title_bar};
 use workspace::top_bar::{draw_top_bar, draw_window_controls};
 
 /// 新的结果还没有到达时，上一次的结果（搜索对话框的各处匹配、重新读取的日志）的不透明度。
@@ -65,7 +67,7 @@ const STALE_ALPHA: f32 = 0.45;
 ///
 /// `App::declare_base` 事先向渲染器声明，使其随窗口背景色一趟绘制（见 [`Frame::base`]）。
 /// 侧栏收起时其矩形位于窗口之外。
-pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
+pub(crate) fn base(app: &App) -> [(Rect, Color); 4] {
     let (l, p) = (&app.layout, &*app.palette);
     let content = app.panes.card.unwrap_or_else(|| {
         let editor = l.editor;
@@ -74,6 +76,7 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     });
     [
         (l.sidebar, p.sidebar_bg),
+        (l.title_bar, p.editor_bg),
         (l.top_bar, p.editor_bg),
         // 拆分后编辑区只是前台窗格的那一块：底色铺满整个卡片。
         (content, p.editor_bg),
@@ -199,6 +202,8 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     app.begin_scrollbars();
 
+    draw_title_bar(app, frame);
+    draw_rail(app, frame);
     if layout.sidebar.right() > 0.0 {
         draw_sidebar(app, frame);
     }
@@ -218,6 +223,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if covered {
         round_editor_corners(app, frame);
     }
+    bottom::draw_bottom_tool(app, frame);
     terminal::draw_terminal(app, frame);
     // 最大化的 Git 面板盖在侧栏和编辑区上面：两者的圆角先修整好，面板再画在上面。
     let git_full = app.git.panel.full && app.git_panel_shown();
@@ -381,15 +387,21 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool, sidebar: 
     if sidebar && l.sidebar.right() > 0.0 {
         round_island(app, frame, l.sidebar);
     }
+    if l.title_bar.w > 0.0 && l.title_bar.h > 0.0 {
+        round_island(app, frame, l.title_bar);
+    }
     if editor {
         round_editor_corners(app, frame);
     }
+    if l.bottom_tool.w > 0.0 && l.bottom_tool.h > 0.0 {
+        round_island(app, frame, l.bottom_tool);
+    }
     for card in [l.terminal, l.other_terminal] {
-        if card.h > 0.0 && card.w > 0.0 {
+        if card.h > 0.0 && card.w > 0.0 && card != l.bottom_content {
             round_island(app, frame, card);
         }
     }
-    if l.git_panel.h > 0.0 {
+    if l.git_panel.h > 0.0 && l.git_panel != l.bottom_content {
         round_island(app, frame, l.git_panel);
     }
 }

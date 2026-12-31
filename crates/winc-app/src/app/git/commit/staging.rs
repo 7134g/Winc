@@ -144,6 +144,14 @@ impl App {
         self.push_staging(job);
     }
 
+    /// 暂存状态里还没有单独条目的路径（如未跟踪目录里的一个文件）：直接排队 `git add`，完成后
+    /// 由状态刷新把它们列出来。
+    pub(in crate::app) fn stage_extra(&mut self, paths: Vec<PathBuf>) {
+        if !paths.is_empty() {
+            self.push_staging(StageJob::Add(paths));
+        }
+    }
+
     /// 暂存（`on` 为真）或取消暂存文件 `entry` 的一段改动 `hunk`，或者其中的一行 `line`。
     ///
     /// `texts` 是上次提交、暂存区、工作区三份文本，界面据此先行更新；后台按磁盘上的内容重新计算。

@@ -197,6 +197,57 @@ impl App {
         self.open_branch_picker(crate::app::GitAnchor::Compare);
     }
 
+    /// 将仓库中文件 `path` 与输入的提交号、分支名或标签名比较。
+    pub(in crate::app) fn compare_file_with_revision(&mut self, path: PathBuf, revision: String) {
+        let Some((root, path)) = self.repo_of(&path) else {
+            self.flash(match self.git.root {
+                Some(_) => t!("git-file-outside-repository"),
+                None => t!("git-not-a-repository"),
+            });
+            return;
+        };
+        if self.git.root.as_deref() != Some(root.as_path())
+            && let Some(index) = self.git.repositories.iter().position(|r| *r == root)
+        {
+            self.git_switch_repository(index);
+        }
+        let Some((name, right_title, right_buffer, language)) = self.prepare_file_compare(&path)
+        else {
+            return;
+        };
+        let label = revision.clone();
+        let sender = self.caches.compares.results.0.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
+        self.spawn_git(UserEvent::Compared, move |tool| {
+            let result = tool
+                .map_err(|e| crate::app::git::unusable(&e))
+                .and_then(|git| {
+                    let cancel = Cancel::default();
+                    let oid = git.resolve_revision(&root, &revision, &cancel)?;
+                    compare_branch(
+                        &git,
+                        &root,
+                        &path,
+                        (&oid, &revision),
+                        (&name, &right_title),
+                        right_buffer,
+                        language,
+                        indent_heuristic,
+                    )
+                });
+            let (label, view) = match result {
+                Ok(view) => (label, Ok(view)),
+                Err(error) => (String::new(), Err(error)),
+            };
+            let _ = sender.send(Compared {
+                reference: Reference::Branch(label),
+                selection: false,
+                name,
+                view,
+            });
+        });
+    }
+
     /// 在后台将仓库 `root` 中的文件 `path` 与版本 `rev`（显示名为 `label`）比较。
     ///
     /// 文件已在编辑器中打开时使用缓冲区中的当前内容（含未保存修改），否则从磁盘读取。

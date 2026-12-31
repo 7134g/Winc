@@ -1,6 +1,6 @@
 //! 在工作区文件的差异标签中依次查看提交视图列出的各个文件。
 
-use super::commit::CommitGroup;
+use super::commit::{CommitGroup, CommitRow};
 use super::*;
 
 /// 最近一次用按钮、快捷键切换到的文件。
@@ -16,6 +16,9 @@ pub(super) struct Stepped {
     file: PathBuf,
     group: Option<CommitGroup>,
 }
+
+/// 提交视图列出的文件及其所在的组。
+type ChangedFiles = Vec<(PathBuf, Option<CommitGroup>)>;
 
 /// 下一个要打开的文件：路径、所在的组（暂存区视图中只暂存了一部分的文件有两行）、在列表中
 /// 的序号（从 0 起）和文件总数。
@@ -46,27 +49,76 @@ impl App {
     /// 当前标签不是工作区文件的差异，或没有更多文件时返回 `None`。从标签显示的文件起算；
     /// 切换到的文件打不开时从它起算，才能跳过它（[`Stepped`]）。只暂存了一部分的文件有两行，
     /// 按行切换，从标签显示的那一组所在的行起算。
-    pub(in crate::app) fn next_changed_file(&self, forward: bool) -> Option<Step> {
-        let id = self.editor.active()?.id;
-        let tab = self.git.diff_tabs.get(&id)?;
+    /// 当前差异标签在提交视图文件列表中的位置和总数（从 1 起）；不是提交视图的差异标签时为
+    /// `None`。
+    pub(crate) fn changed_file_position(&self) -> Option<(usize, usize)> {
+        let doc = self.editor.active()?;
+        let tab = self.git.diff_tabs.get(&doc.id)?;
         let (current, group) = match &self.git.stepped {
-            Some(stepped) if stepped.doc == id && stepped.from == tab.path => {
+            Some(stepped) if stepped.doc == doc.id && stepped.from == tab.path => {
                 (&stepped.file, stepped.group)
             }
             _ => (&tab.path, shown_group(tab.kind)),
         };
-        // 列表中已折叠目录内的文件不在 `commit_file_rows` 中，此时按状态中的顺序。
+        let status = self.git.status.as_ref()?;
+        let rows = self.commit_rows();
+        let mut total = 0usize;
+        let mut first = None;
+        let mut matching = None;
+        for (row_index, row) in rows.iter().enumerate() {
+            let CommitRow::File { index, .. } = row else {
+                continue;
+            };
+            let Some(entry) = status.entries.get(*index) else {
+                continue;
+            };
+            if entry.path == *current {
+                if first.is_none() {
+                    first = Some(total);
+                }
+                if matching.is_none() && (group.is_none() || rows.group_of(row_index) == group) {
+                    matching = Some(total);
+                }
+            }
+            total += 1;
+        }
+        let (at, total) = match matching.or(first) {
+            Some(at) => (at, total),
+            None => {
+                let at = status.entries.iter().position(|e| e.path == *current)?;
+                (at, status.entries.len())
+            }
+        };
+        Some((at + 1, total))
+    }
+
+    /// 当前差异标签显示的文件及它所在的组，以及它在提交视图文件列表中的下标。
+    fn changed_file_list(&self) -> Option<(ChangedFiles, usize)> {
+        let doc = self.editor.active()?;
+        let tab = self.git.diff_tabs.get(&doc.id)?;
+        let (current, group) = match &self.git.stepped {
+            Some(stepped) if stepped.doc == doc.id && stepped.from == tab.path => {
+                (&stepped.file, stepped.group)
+            }
+            _ => (&tab.path, shown_group(tab.kind)),
+        };
         let mut files = self.commit_file_rows();
         if !files.iter().any(|(path, _)| path == current) {
             let entries = &self.git.status.as_ref()?.entries;
             files = entries.iter().map(|e| (e.path.clone(), None)).collect();
         }
-        // 列表重新排列后那一组可能已没有这个文件：退而按路径找。
         let on_row = |(path, row): &(PathBuf, Option<CommitGroup>)| {
             path == current && (group.is_none() || *row == group)
         };
-        let at = (files.iter().position(on_row))
+        let at = files
+            .iter()
+            .position(on_row)
             .or_else(|| files.iter().position(|(path, _)| path == current))?;
+        Some((files, at))
+    }
+
+    pub(in crate::app) fn next_changed_file(&self, forward: bool) -> Option<Step> {
+        let (files, at) = self.changed_file_list()?;
         let index = if forward { at + 1 } else { at.checked_sub(1)? };
         let (path, group) = files.get(index)?.clone();
         Some(Step {

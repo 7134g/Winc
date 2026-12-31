@@ -29,7 +29,7 @@ impl App {
         // 窗口过程只除以系统 DPI；布局区域需先乘应用缩放，与其输入坐标保持一致。
         let zoom = self.zoom();
         crate::windows::WindowHitTest {
-            caption_height: TOP_BAR_END * zoom,
+            caption_height: crate::theme::TITLE_BAR_END * zoom,
             resize_border: if self.window.controls {
                 crate::app::lifecycle::title_bar::RESIZE_EDGE * zoom
             } else {
@@ -104,6 +104,7 @@ impl App {
             l.split_divider,
             l.search,
             self.hits.project,
+            self.hits.branch,
             self.outline_divider(),
         ];
         // 不由应用绘制标题栏时没有窗口按钮，`window_control_areas` 返回的矩形不对应任何控件。
@@ -134,7 +135,9 @@ impl App {
         if self.panels.sidebar.visible {
             client.push(l.splitter);
         }
-        client.retain(|r| r.w > 0.0 && r.h > 0.0 && r.y < TOP_BAR_END && r.bottom() > 0.0);
+        client.retain(|r| {
+            r.w > 0.0 && r.h > 0.0 && r.y < crate::theme::TITLE_BAR_END && r.bottom() > 0.0
+        });
         client
     }
 
@@ -293,6 +296,12 @@ impl App {
             Target::Scrollbar(bar, _) => Hover::Scrollbar(bar),
             Target::Minimap => Hover::Minimap,
             Target::Panel(hover) => hover,
+            Target::BranchName => Hover::BranchName,
+            Target::RailTool(tool) => match tool {
+                crate::layout::RailTool::View(view) => Hover::ViewTab(view),
+                _ => Hover::RailTool(tool),
+            },
+            Target::BottomTab(tab) => Hover::BottomTab(tab),
             Target::Search => l
                 .search_parts()
                 .button_at(x, y)
@@ -540,6 +549,10 @@ impl App {
             return (self.list_scrollbar_at(Scrollbar::SearchResults, x, y))
                 .unwrap_or(Target::SearchDialog(part));
         }
+        // 底部统一工具窗的页签行位于 Git 面板和终端之上，先于它们判断。
+        if let Some(tab) = hit(&self.hits.bottom_tabs, x, y) {
+            return Target::BottomTab(tab);
+        }
         // Git 面板最大化时盖在侧栏、编辑区和终端上面：先于它们判断。
         if let Some(target) = self.git_panel_target(x, y) {
             return target;
@@ -599,6 +612,12 @@ impl App {
         }
         if self.hits.project.contains(x, y) {
             return Target::ProjectName;
+        }
+        if self.hits.branch.contains(x, y) {
+            return Target::BranchName;
+        }
+        if let Some(tool) = self.rail_tool_at(x, y) {
+            return Target::RailTool(tool);
         }
         if l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;
@@ -707,7 +726,7 @@ impl App {
         if let Some(group) = self.terminal_list_edge_at(x, y) {
             return Target::TerminalListEdge(group);
         }
-        if y < TOP_BAR_END {
+        if l.title_bar.contains(x, y) {
             // 前台以外窗格的标签栏控件：按下时先切换到该窗格（见 `on_mouse_down`）。
             if self.background_tab_controls().any(|r| r.contains(x, y)) {
                 return Target::Blocked;
@@ -1193,6 +1212,9 @@ pub(super) enum Target {
     Splitter,
     TreeTool(crate::layout::TreeTool),
     ProjectName,
+    BranchName,
+    RailTool(crate::layout::RailTool),
+    BottomTab(crate::layout::BottomTab),
     SidebarButton,
     NewTab,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。

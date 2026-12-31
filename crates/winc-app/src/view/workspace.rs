@@ -9,4 +9,5 @@ pub(super) mod search_dialog;
 pub(super) mod sidebar;
 pub(super) mod start;
 pub(super) mod tab_switch;
+pub(super) mod title_bar;
 pub(super) mod top_bar;

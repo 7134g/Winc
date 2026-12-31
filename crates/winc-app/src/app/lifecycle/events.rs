@@ -664,6 +664,7 @@ impl App {
             UserEvent::ReleaseNotes(notes) => self.show_release_notes(notes),
             done @ (UserEvent::GitStatus
             | UserEvent::GitContent
+            | UserEvent::TreeRevision(_)
             | UserEvent::GitCombined
             | UserEvent::GitCommit
             | UserEvent::GitBase

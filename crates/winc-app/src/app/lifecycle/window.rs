@@ -770,9 +770,19 @@ impl App {
         for dock in [right, right.opposite()] {
             let (shown, on_right) = self.dock_shown(dock);
             let full = self.terminal.fullscreen_dock();
-            let (card, divider) = if shown > 0.0 && full.is_none_or(|full| full == dock) {
-                self.layout.column = column;
-                self.place_terminal_dock(column, shown, on_right, self.terminal.dock(dock).fill())
+            let (card, divider) = if on_right {
+                if shown > 0.0 && full.is_none_or(|full| full == dock) {
+                    self.layout.column = column;
+                    self.place_terminal_dock(column, shown, true, self.terminal.dock(dock).fill())
+                } else {
+                    (Rect::default(), Rect::default())
+                }
+            } else if self.git.panel.tab == crate::layout::BottomTab::Terminal
+                && self.bottom_terminal_dock() == dock
+                && self.layout.bottom_content.h > 0.0
+            {
+                // 下方终端放进底部统一工具窗的内容区，表格和页签都绘制在那里。
+                (self.layout.bottom_content, Rect::default())
             } else {
                 (Rect::default(), Rect::default())
             };

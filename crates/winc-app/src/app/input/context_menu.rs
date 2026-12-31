@@ -118,6 +118,53 @@ pub enum MenuButton {
     Status(StatusItem),
 }
 
+/// 文件树右键菜单中的 `Git` 子菜单项。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeGitAction {
+    /// 打开提交视图并选中该文件提交。
+    CommitFile,
+    /// 暂存该文件。
+    Add,
+    /// 在编辑区打开文件并开启逐行追溯。
+    Blame,
+    /// 打开该文件的未提交差异。
+    ShowDiff,
+    /// 与输入的提交、分支或标签比较。
+    CompareRevision,
+    /// 与分支或标签比较。
+    CompareBranch,
+    /// 显示文件历史。
+    History,
+    /// 只读打开该文件的当前提交版本。
+    ShowCurrentRevision,
+    /// 回滚该文件的更改。
+    Rollback,
+    /// 推送对话框。
+    Push,
+    /// 拉取对话框。
+    Pull,
+    /// 获取远程更新。
+    Fetch,
+    /// 合并分支。
+    Merge,
+    /// 变基到分支。
+    Rebase,
+    /// 打开分支选择器。
+    Branches,
+    /// 新建分支。
+    NewBranch,
+    /// 新建标签。
+    NewTag,
+    /// 重置 HEAD。
+    ResetHead,
+    /// 储藏更改。
+    Stash,
+    /// 恢复储藏（没有储藏时只作为灰显项）。
+    Unstash,
+    /// 克隆仓库。
+    Clone,
+}
+
 /// 菜单中的一条命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
@@ -598,6 +645,8 @@ pub enum MenuCommand {
     GitRevertHunk,
     /// 文件树、标签上的文件：打开它的 Git 历史。
     FileHistory,
+    /// 文件树右键 `Git` 子菜单中的一项。
+    TreeGit(TreeGitAction),
     /// 状态栏的位置菜单：切换到第几个位置。
     StatusPlace(usize),
     /// 推送对话框的远程：远程列表里第几个。

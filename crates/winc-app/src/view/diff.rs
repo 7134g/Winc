@@ -355,6 +355,9 @@ fn draw_header(
     // 提交视图中文件的差异：最右端是「合并差异视图」开关，打开后换成「未提交的更改」。
     let combined = app.diff_combinable().then_some(DiffTarget::Combined);
     let combined_on = app.config.git_combined_diff == Some(true);
+    let file_position = app
+        .changed_file_position()
+        .map(|(index, total)| t!("git-diff-files-count", index = index, total = total));
     let targets = combined
         .into_iter()
         .chain([DiffTarget::Layout, DiffTarget::Collapse])
@@ -397,6 +400,16 @@ fn draw_header(
             _ => icons::collapse_all(frame, c, p.text_muted, rect),
         }
         hits.push((rect, target));
+        // 两个切换文件的箭头之间显示当前文件在提交视图列表中的位置。
+        if target == DiffTarget::NextFile
+            && let Some(label) = &file_position
+        {
+            right -= 4.0;
+            let w = frame.measure(Font::ui(app.fonts.ui_small), label);
+            right -= w;
+            ui_text_small(frame, app, right, header, label, p.text_muted, header);
+            right -= 4.0;
+        }
     }
 
     // 按钮左侧为增删行数，再往左为当前处序号和总处数。

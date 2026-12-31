@@ -442,6 +442,10 @@ impl App {
             }
             return;
         }
+        if self.run_tree_git_command(command, Some(path.clone())) {
+            self.request_redraw();
+            return;
+        }
         match command {
             MenuCommand::GitShowDiff => self.select_commit_file(path),
             MenuCommand::GitOpenFile => {
