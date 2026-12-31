@@ -133,6 +133,13 @@ impl App {
         self.end_pane_hold_of(button);
         let pressed_tab = self.pointer.pressed_tab.take();
         let (x, y) = self.pointer.mouse;
+        // 冲突解决对话框打开时，按下只交给它；右键和侧键也不传到下方。
+        if self.overlays.merge_dialog.is_some() {
+            if button == MouseButton::Left {
+                self.click_merge_dialog(x, y);
+            }
+            return;
+        }
         // 就地重命名期间的按下先确认重命名；等待应答时语言提示卡片上的按下不起作用：快速修复的
         // 编辑会被拒绝。
         if self.lsp_renaming() {

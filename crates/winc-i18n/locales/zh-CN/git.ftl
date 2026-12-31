@@ -705,6 +705,34 @@ git-merge-no-next = 已是最后一处冲突
 git-merge-no-previous = 已是第一处冲突
 git-merge-unresolved-left = 仍有未解决的冲突
 git-op-mark-resolved = 标记「{ $name }」为已解决
+git-op-resolve-simple = 解决简单冲突
+git-merge-save-result = 保存「{ $name }」的合并结果
+git-merge-dialog-title = 合并修订：{ $path }
+git-merge-dialog-loading = 正在读取合并内容…
+git-merge-dialog-no-conflicts = 没有冲突
+git-merge-changes-from = 来自 { $name } 的更改
+git-merge-dialog-result = 结果 { $name }
+git-merge-apply-non-conflicting = 应用非冲突更改
+git-merge-accept-left = 采用左侧
+git-merge-accept-right = 采用右侧
+git-merge-apply-changes = 应用更改
+git-merge-simple-applied = 已应用 { $count } 处非冲突更改
+git-merge-simple-none = 没有可自动应用的简单冲突
+git-merge-save-partial = 已保存合并结果，仍有冲突
+git-write-file-failed = 无法写入「{ $name }」：{ $error }
+git-conflicts-dialog-title = 冲突
+git-conflicts-dialog-merging = 正在将分支 { $theirs } 合并到分支 { $ours }
+git-conflicts-dialog-operation = 正在解决{ $operation }冲突
+git-conflicts-resolve-simple = 解决全部简单冲突
+git-conflicts-unresolved = 未解决（{ $count } 个文件）
+git-conflicts-yours = 当前（{ $branch }）
+git-conflicts-theirs = 对方（{ $branch }）
+git-conflicts-modified = 修改
+git-conflicts-accept = 接受
+git-conflicts-none = 所有冲突均已解决
+git-conflicts-accept-and-finish = 接受并完成
+git-conflicts-resolve-manually = 手动解决
+git-conflicts-simple-none = 没有可自动解决的简单冲突
 
 ## 编辑器中的行内更改
 

@@ -8,6 +8,9 @@
 use winc_editor::git::merge::{AlignSegment, Conflict, Pick};
 use winc_i18n::t;
 
+mod dialog;
+pub(in crate::view) use dialog::draw as draw_merge_dialog;
+
 use crate::app::git::merge::{MergePanes, MergeTarget, PANE_HEADER, PanesKind};
 use crate::theme::DiffShade;
 use crate::view::diff::draw_ribbon;

@@ -1216,6 +1216,7 @@ impl App {
                 Err(e) => {
                     let what = done.what;
                     let message = t!("git-op-failed", what = &what, error = e);
+                    self.set_merge_dialog_error(message.clone());
                     self.report_git_failure(done.root.as_deref(), &what, message);
                 }
             }

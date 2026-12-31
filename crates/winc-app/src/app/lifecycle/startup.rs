@@ -186,6 +186,7 @@ impl App {
                 plugin_input: None,
                 parked_plugin_input: None,
                 alert: None,
+                merge_dialog: None,
                 picker: Default::default(),
                 context_menu: None,
                 menu_button: None,

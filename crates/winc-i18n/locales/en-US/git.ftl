@@ -877,6 +877,40 @@ git-merge-no-next = Already at the last conflict
 git-merge-no-previous = Already at the first conflict
 git-merge-unresolved-left = There are still unresolved conflicts
 git-op-mark-resolved = marking “{ $name }” as resolved
+git-op-resolve-simple = resolving simple conflicts
+git-merge-save-result = saving the merge result for “{ $name }”
+git-merge-dialog-title = Merge Revisions for { $path }
+git-merge-dialog-loading = Loading merge…
+git-merge-dialog-no-conflicts = No conflicts
+git-merge-changes-from = Changes from { $name }
+git-merge-dialog-result = Result { $name }
+git-merge-apply-non-conflicting = Apply non-conflicting changes
+git-merge-accept-left = Accept Left
+git-merge-accept-right = Accept Right
+git-merge-apply-changes = Apply Changes
+git-merge-simple-applied = { $count ->
+    [one] Applied { $count } non-conflicting change
+   *[other] Applied { $count } non-conflicting changes
+}
+git-merge-simple-none = No simple conflicts to apply
+git-merge-save-partial = Saved the merge result; conflicts remain
+git-write-file-failed = Couldn’t write “{ $name }”: { $error }
+git-conflicts-dialog-title = Conflicts
+git-conflicts-dialog-merging = Merging branch { $theirs } into branch { $ours }
+git-conflicts-dialog-operation = Resolving { $operation } conflicts
+git-conflicts-resolve-simple = Resolve All Simple Conflicts
+git-conflicts-unresolved = { $count ->
+    [one] Unresolved { $count } file
+   *[other] Unresolved { $count } files
+}
+git-conflicts-yours = Yours ({ $branch })
+git-conflicts-theirs = Theirs ({ $branch })
+git-conflicts-modified = Modified
+git-conflicts-accept = Accept
+git-conflicts-none = All conflicts are resolved
+git-conflicts-accept-and-finish = Accept and Finish
+git-conflicts-resolve-manually = Resolve Manually
+git-conflicts-simple-none = No simple conflicts found
 
 ## Line changes in the editor
 

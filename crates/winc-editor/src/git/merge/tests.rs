@@ -35,6 +35,48 @@ fn resolutions_keep_line_endings() {
     assert_eq!(resolution(&crlf, c, Pick::Both), "x\r\ny\r\n");
 }
 
+#[test]
+fn simple_conflicts_resolve_without_losing_other_hunks() {
+    // 第一段两侧相同，第二段对方未改（带共同祖先），第三段两边都改了。
+    let text = "start\n\
+<<<<<<< a\n\
+same\n\
+=======\n\
+same\n\
+>>>>>>> b\n\
+mid\n\
+<<<<<<< a\n\
+changed\n\
+||||||| base\n\
+old\n\
+=======\n\
+old\n\
+>>>>>>> b\n\
+<<<<<<< a\n\
+left\n\
+||||||| base\n\
+base\n\
+=======\n\
+right\n\
+>>>>>>> b\n\
+end\n";
+    let rope = Rope::from_str(text);
+    let conflicts = find_conflicts(&rope);
+    assert_eq!(conflicts.len(), 3);
+    assert_eq!(simple_pick(&rope, &conflicts[0]), Some(Pick::Ours));
+    assert_eq!(simple_pick(&rope, &conflicts[1]), Some(Pick::Ours));
+    assert_eq!(simple_pick(&rope, &conflicts[2]), None);
+    let (resolved, count) = resolve_simple_conflicts(text);
+    assert_eq!(count, 2);
+    assert_eq!(
+        resolved,
+        "start\nsame\nmid\nchanged\n<<<<<<< a\nleft\n||||||| base\nbase\n=======\nright\n>>>>>>> b\nend\n"
+    );
+    let without_last = resolve_conflict_text(&resolved, 0, Pick::Theirs).unwrap();
+    assert_eq!(without_last, "start\nsame\nmid\nchanged\nright\nend\n");
+    assert!(resolve_conflict_text("no conflicts\n", 0, Pick::Ours).is_none());
+}
+
 /// 回归：检查提交的文件时，整个文件先读进内存，再按有损解码复制并建 rope，同时占约三倍文件
 /// 大小的内存。
 ///

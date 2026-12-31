@@ -9,6 +9,7 @@
 //!
 //! 命令行要求的三路合并（`winc -m`）在同一个界面中解决，见 [`external`]。
 
+pub(crate) mod dialog;
 mod external;
 
 use crate::app::scroll::set_scroll_line;
@@ -183,6 +184,13 @@ pub(crate) struct MergeState {
     external: Vec<external::External>,
     /// 后台合并三个版本的结果。
     merged: Option<(Sender<external::Merged>, Receiver<external::Merged>)>,
+    /// 冲突解决对话框读取三路合并内容的通道。
+    dialog_loaded: Option<(Sender<dialog::DialogLoaded>, Receiver<dialog::DialogLoaded>)>,
+    /// 冲突解决对话框后台计算三路对齐的通道。
+    dialog_aligned: Option<(
+        Sender<dialog::DialogAligned>,
+        Receiver<dialog::DialogAligned>,
+    )>,
 }
 
 impl MergeState {
@@ -298,6 +306,18 @@ impl App {
     /// 接收后台读取的两侧、计算完成的对齐，以及命令行要求的三路合并的结果。
     pub(in crate::app) fn poll_merge_sides(&mut self) {
         self.take_merged();
+        let dialog_aligned: Vec<dialog::DialogAligned> = (self.git.merge.dialog_aligned.as_ref())
+            .map(|(_, results)| results.try_iter().collect())
+            .unwrap_or_default();
+        for aligned in dialog_aligned {
+            self.dialog_alignment_loaded(aligned);
+        }
+        let dialog_loaded: Vec<dialog::DialogLoaded> = (self.git.merge.dialog_loaded.as_ref())
+            .map(|(_, results)| results.try_iter().collect())
+            .unwrap_or_default();
+        for loaded in dialog_loaded {
+            self.dialog_texts_loaded(loaded);
+        }
         let finished: Vec<SidesAligned> = (self.git.merge.aligned.as_ref())
             .map(|(_, results)| results.try_iter().collect())
             .unwrap_or_default();

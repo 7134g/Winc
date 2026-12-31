@@ -230,6 +230,43 @@ fn three_way_app_with(name: &str, base: &str, side: &str, main: &str) -> Option<
 }
 
 #[test]
+fn merge_dialog_resolves_and_stages_a_conflict() {
+    use crate::app::git::merge::dialog::{DialogHit, DialogMode};
+
+    let Some((mut app, file)) = three_way_app("merge-dialog") else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    assert!(app.commit_parts().banner.is_some());
+    app.press_commit(CommitTarget::Banner);
+    assert!(app.overlays.merge_dialog.is_some());
+    app.open_merge_revisions(file.clone());
+    let conflicts = match &app.overlays.merge_dialog.as_ref().unwrap().mode {
+        DialogMode::Revisions(rev) => rev.conflicts.len(),
+        DialogMode::List(_) => 0,
+    };
+    assert_eq!(conflicts, 1);
+    app.press_merge_dialog_hit(DialogHit::AcceptConflict(Pick::Ours));
+    let result = match &app.overlays.merge_dialog.as_ref().unwrap().mode {
+        DialogMode::Revisions(rev) => {
+            assert!(rev.conflicts.is_empty());
+            rev.result.to_string()
+        }
+        DialogMode::List(_) => panic!("仍在三路合并视图"),
+    };
+    assert!(!result.contains("<<<<<<<"), "{result}");
+    app.press_merge_dialog_hit(DialogHit::ApplyChanges);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("TWO main"), "{text}");
+    assert!(!text.contains("<<<<<<<"), "{text}");
+    app.git_refresh();
+    let status = app.git.status.as_ref().unwrap();
+    assert!(status.entries.iter().all(|entry| !entry.conflicted()));
+    assert_eq!(status.operation, Some(winc_editor::git::Operation::Merge));
+}
+
+#[test]
 #[ignore = "截图，手动运行"]
 fn snapshot_three_way_view() {
     let Some((mut app, _file)) = three_way_app("merge-three-way-shot") else {

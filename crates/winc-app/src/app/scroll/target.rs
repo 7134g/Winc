@@ -120,6 +120,9 @@ impl App {
                 ScrollTarget::Dialog
             };
         }
+        if self.overlays.merge_dialog.is_some() {
+            return ScrollTarget::Blocked;
+        }
         let x = if self.in_merge_pane(x, y) {
             l.text.x
         } else {

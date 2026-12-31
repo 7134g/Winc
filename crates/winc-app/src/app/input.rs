@@ -82,6 +82,8 @@ pub(crate) struct Overlays {
     pub(crate) parked_plugin_input: Option<plugins::inputs::PluginInputDialog>,
     /// 窗口内绘制的提示框（平台没有系统提示框时使用，见 `lifecycle/alert.rs`）。
     pub(crate) alert: Option<lifecycle::alert::InAppAlert>,
+    /// 合并冲突解决对话框（冲突列表或三路合并）；未打开时为 `None`。
+    pub(crate) merge_dialog: Option<git::merge::dialog::ConflictDialog>,
     /// 快速打开面板与位置浮窗的状态。
     pub picker: workspace::picker::Picker,
     /// 右键菜单的目标和内容，选中一项时据此执行。
@@ -99,6 +101,6 @@ pub(crate) struct Overlays {
 impl Overlays {
     /// 是否打开了任一模态表单对话框。
     pub(in crate::app) fn has_dialog(&self) -> bool {
-        self.form_dialog.is_some() || self.plugin_input.is_some()
+        self.form_dialog.is_some() || self.plugin_input.is_some() || self.merge_dialog.is_some()
     }
 }

@@ -18,6 +18,15 @@ impl App {
             self.set_cursor_icon(CursorIcon::Default);
             return;
         }
+        if self.overlays.merge_dialog.is_some() {
+            let icon = if self.merge_dialog_clickable_at(x, y) {
+                CursorIcon::Pointer
+            } else {
+                CursorIcon::Default
+            };
+            self.set_cursor_icon(icon);
+            return;
+        }
         if matches!(self.pointer.drag, Drag::DiffSplit { .. }) {
             self.set_cursor_icon(CursorIcon::ColResize);
             return;

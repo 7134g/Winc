@@ -97,6 +97,10 @@ impl App {
         if self.alert_mouse_move(x, y) || self.popup_mouse_move(x, y) {
             return;
         }
+        if self.overlays.merge_dialog.is_some() {
+            self.hover_merge_dialog(x, y);
+            return;
+        }
         // 「未提交的更改」中在某一段的差异上：交给那一段（按着鼠标时交给按下的那一段）。
         if self.combined_takes_pointer(x, y) && self.combined_mouse_move(x, y) {
             return;

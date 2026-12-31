@@ -159,6 +159,9 @@ impl App {
         if self.alert_key(&event.logical_key, cmd) || self.popup_key(event) {
             return;
         }
+        if self.merge_dialog_key(event) {
+            return;
+        }
         // 就地重命名时回车确认、`Esc` 取消，先于 Vim 层和键位表。
         if self.lsp_rename_key(&event.logical_key) {
             return;

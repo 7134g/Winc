@@ -334,6 +334,85 @@ pub fn resolution(text: &Rope, conflict: &Conflict, pick: Pick) -> String {
     out
 }
 
+/// 返回一段冲突是否简单到可以自动决定采用哪一边。
+///
+/// 两侧内容相同取当前一侧；带共同祖先（`merge.conflictStyle=diff3`）时，一侧与祖先相同则取另一侧。
+/// 其余情况返回 `None`，需要用户决定。
+pub fn simple_pick(text: &Rope, conflict: &Conflict) -> Option<Pick> {
+    let lines = |range: Range<usize>| -> String {
+        let mut out = String::new();
+        for line in range {
+            out.extend(text.line(line).chunks());
+        }
+        out
+    };
+    let ours = lines(conflict.ours());
+    let theirs = lines(conflict.theirs());
+    if ours == theirs {
+        return Some(Pick::Ours);
+    }
+    let base = conflict.base.map(|line| lines(line + 1..conflict.middle))?;
+    if ours == base {
+        Some(Pick::Theirs)
+    } else if theirs == base {
+        Some(Pick::Ours)
+    } else {
+        None
+    }
+}
+
+/// 把文本 `text` 里的第 `index` 段冲突换成 `pick` 一侧的内容，返回新文本；没有这一段时返回
+/// `None`。
+pub fn resolve_conflict_text(text: &str, index: usize, pick: Pick) -> Option<String> {
+    let rope = Rope::from_str(text);
+    let conflicts = find_conflicts(&rope);
+    let conflict = conflicts.get(index)?;
+    let start = rope.line_to_byte(conflict.start);
+    let end = if conflict.end + 1 < rope.len_lines() {
+        rope.line_to_byte(conflict.end + 1)
+    } else {
+        text.len()
+    };
+    let replacement = resolution(&rope, conflict, pick);
+    let mut out = String::with_capacity(text.len() - (end - start) + replacement.len());
+    out.push_str(&text[..start]);
+    out.push_str(&replacement);
+    out.push_str(&text[end..]);
+    Some(out)
+}
+
+/// 自动解决文本 `text` 中的所有简单冲突（见 [`simple_pick`]），其余冲突原样保留。
+///
+/// 返回解决后的文本和解决的段数；换行符保持原样。
+pub fn resolve_simple_conflicts(text: &str) -> (String, usize) {
+    let rope = Rope::from_str(text);
+    let conflicts = find_conflicts(&rope);
+    if conflicts.is_empty() {
+        return (text.to_owned(), 0);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut count = 0;
+    let mut at = 0;
+    let copy = |range: Range<usize>, out: &mut String| {
+        for line in range {
+            out.extend(rope.line(line).chunks());
+        }
+    };
+    for conflict in &conflicts {
+        copy(at..conflict.start, &mut out);
+        match simple_pick(&rope, conflict) {
+            Some(pick) => {
+                out.push_str(&resolution(&rope, conflict, pick));
+                count += 1;
+            }
+            None => copy(conflict.lines(), &mut out),
+        }
+        at = conflict.end + 1;
+    }
+    copy(at..rope.len_lines(), &mut out);
+    (out, count)
+}
+
 /// 文件和一侧版本之间对应的一段。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlignSegment {

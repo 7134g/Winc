@@ -183,6 +183,10 @@ impl App {
     ///
     /// 用于没有手势信息的来源（触摸滚动）；窗口的滚轮事件经 [`Self::scroll_by_wheel`] 处理。
     pub(in crate::app) fn on_wheel(&mut self, delta: MouseScrollDelta) {
+        if self.overlays.merge_dialog.is_some() {
+            self.scroll_merge_dialog(delta);
+            return;
+        }
         if self.lsp_tip_wheel(delta) {
             return;
         }
@@ -257,7 +261,7 @@ impl App {
     ///
     /// 只用于鼠标滚轮，触控板不加倍，原因同 [`Self::wheel_shift`]。终端中不加倍：滚轮可能上报给
     /// 终端中的程序，修饰键的含义由程序决定。
-    fn wheel_speed(&self) -> f32 {
+    pub(in crate::app) fn wheel_speed(&self) -> f32 {
         let (x, y) = self.pointer.mouse;
         if self.pointer.modifiers.alt_key() && !self.terminal_contains(x, y) {
             FAST_WHEEL

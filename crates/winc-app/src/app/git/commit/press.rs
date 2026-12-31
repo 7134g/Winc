@@ -133,6 +133,7 @@ impl App {
             CommitTarget::InitRepository => self.git_init(),
             CommitTarget::CloneRepository => self.open_clone_dialog(),
             CommitTarget::Abort => self.confirm_abort(),
+            CommitTarget::Banner => self.open_conflict_dialog(),
             CommitTarget::Undo => {
                 if let Some(last) = self.commit_undoable().cloned() {
                     self.confirm_undo_commit(&last);

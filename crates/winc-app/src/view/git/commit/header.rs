@@ -323,6 +323,11 @@ pub(super) fn draw_banner(
         p.accent
     };
     frame.rounded(rect, RADIUS_ROW, tint.alpha(0.12));
+    // 说明条的文字部分：点击打开冲突解决对话框。
+    let body = Rect::new(rect.x, rect.y, (abort.x - 2.0 - rect.x).max(0.0), rect.h);
+    if app.pointer.hover == Hover::Commit(CommitTarget::Banner) {
+        frame.rounded(body, RADIUS_ROW, p.hover);
+    }
     // 变基时写明进度：正在处理第几个提交，共几个。
     let op = match status.progress {
         Some((at, total)) => format!("{} {at}/{total}", operation.label()),
@@ -357,6 +362,7 @@ pub(super) fn draw_banner(
         clip,
     );
     hits.push((abort, CommitTarget::Abort));
+    hits.push((body.intersect(clip), CommitTarget::Banner));
 }
 
 /// 绘制「上一次提交」一栏：提交信息的第一行、提交时间，右端是「撤销」和「⋯」。

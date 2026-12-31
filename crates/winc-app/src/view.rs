@@ -319,7 +319,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     // 窗口内的菜单、提示框绘制在所有内容之上；打开期间不显示悬停提示。提示框关闭后仍需要
     // 若干帧完成淡出，因此每帧都调用绘制。
-    let modal = app.popup().is_some() || app.overlays.alert.is_some();
+    let modal = app.popup().is_some()
+        || app.overlays.alert.is_some()
+        || app.overlays.merge_dialog.is_some();
     draw_modal(app, frame);
     if modal {
         return;
@@ -373,6 +375,7 @@ fn draw_over_settings(app: &mut App, frame: &mut Frame<'_>) {
 /// 绘制已打开的窗口内菜单和提示框；提示框覆盖在菜单之上。
 fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
     popup_menu::draw(app, frame);
+    git::merge::draw_merge_dialog(app, frame);
     alert::draw(app, frame);
 }
 
