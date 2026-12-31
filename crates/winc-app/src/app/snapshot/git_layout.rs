@@ -167,13 +167,23 @@ fn git_menu_lists_actions_in_order_and_handles_untracked_folder_child_and_blank_
         unstaged: Some(Change::Modified),
         is_dir: false,
     });
-    app.open_context_menu(MenuTarget::CommitFile(tracked), (0.0, 0.0));
+    app.open_context_menu(MenuTarget::CommitFile(tracked.clone()), (0.0, 0.0));
     let items = tree_git_items(&app);
     assert!(enabled(&items, CommitFile));
     assert!(enabled(&items, Add));
     assert!(enabled(&items, ShowDiff));
     assert!(enabled(&items, Rollback));
     assert!(menu_commands(&app).contains(&(MenuCommand::GitShowDiff, true)));
+
+    // 编辑区文件右键同样有 Git 子菜单。
+    app.open_path(&tracked);
+    let id = app.editor.active().unwrap().id;
+    app.open_context_menu(MenuTarget::Editor(id), (0.0, 0.0));
+    let items = tree_git_items(&app);
+    assert!(enabled(&items, CommitFile));
+    assert!(enabled(&items, Add));
+    assert!(enabled(&items, ShowDiff));
+    assert!(enabled(&items, Rollback));
 
     std::fs::remove_dir_all(&folder).unwrap();
 }

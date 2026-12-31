@@ -925,6 +925,12 @@ impl App {
         if self.editor.active().map(|d| d.id) != Some(id) {
             return;
         }
+        if let Some(path) = self.editor.document(id).and_then(|doc| doc.path.clone())
+            && self.run_tree_git_command(command, Some(path))
+        {
+            self.request_redraw();
+            return;
+        }
         match command {
             MenuCommand::ToggleBlame => self.toggle_blame(),
             MenuCommand::MergeBlame(part) => self.toggle_merge_blame(part),

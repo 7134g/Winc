@@ -585,7 +585,8 @@ impl App {
                         MenuEntry::Item(MenuCommand::MergeBlame(part), true),
                     ]);
                 }
-                // Git 模块开着、文件在仓库里：最后是所选代码的历史和「逐行追溯」开关。
+                // Git 模块开着、文件在仓库里：最后是所选代码的历史和「逐行追溯」开关，以及
+                // 与文件树一致的 Git 子菜单。
                 if in_repo {
                     let history = Action::GitSelectionHistory;
                     menu.extend([
@@ -594,6 +595,12 @@ impl App {
                         MenuEntry::Item(MenuCommand::GitAction(history), true),
                         MenuEntry::Item(MenuCommand::ToggleBlame, true),
                     ]);
+                    if let Some(path) = doc.path.as_deref()
+                        && let Some(submenu) =
+                            self.tree_git_menu(Some(path), Some(EntryKind::File), true)
+                    {
+                        menu.extend([MenuEntry::Separator, submenu]);
+                    }
                 }
                 menu
             }
